@@ -77,15 +77,19 @@ public class BidService {
 			throw new BusinessException(BidErrorCode.BID_TOO_LOW);
 		}
 
-		// 4. 포인트 홀딩 + 이전 최고 입찰자 해제 (R-14, R-20, R-21)
+		// 4. 경매 반영 + 마감 연장 (R-30). 포인트보다 먼저 DB에 반영해 version 충돌을 여기서 확인한다 (R-16).
+		//    경매는 락 없이 읽어서 이미 지난 최고 입찰자를 보고 있을 수 있다. 포인트는 FOR UPDATE로 최신 잔액을 읽으므로,
+		//    충돌 확인 없이 포인트부터 처리하면 이미 홀딩이 풀린 이전 입찰자를 또 풀려다 500이 난다.
+		//    먼저 반영하면 늦은 입찰은 앞선 입찰이 커밋될 때까지 기다렸다가 version 충돌(409)로 끝난다.
 		User prevBidder = auction.getHighestBidder();
 		long prevAmount = auction.getCurrentPrice();
+		boolean extended = auction.applyBid(bidder, price, now);
+		auctionRepository.flush();
+
+		// 5. 포인트 홀딩 + 이전 최고 입찰자 해제 (R-14, R-20, R-21). 포인트가 모자라면 4번 반영까지 함께 롤백된다
 		pointService.lockForBid(auctionId, bidderId, price,
 			prevBidder == null ? null : prevBidder.getId(),
 			prevBidder == null ? 0 : prevAmount);
-
-		// 5. 경매 반영 + 마감 연장 (R-30)
-		boolean extended = auction.applyBid(bidder, price, now);
 		Bid bid = bidRepository.save(Bid.create(auction, bidder, price, now));
 
 		// 6. 즉시구매가 도달 시 낙찰·거래 생성 (R-40, R-42)
@@ -97,7 +101,7 @@ public class BidService {
 		}
 
 		// 7. 커밋은 메서드가 끝날 때 @Transactional이 한다.
-		//    version 충돌은 커밋 시점에 나므로 여기서 잡지 않고 BidExceptionHandler가 409(BID_CONFLICT)로 바꾼다 (R-16)
+		//    version 충돌은 4번 flush에서 나므로 여기서 잡지 않고 BidExceptionHandler가 409(BID_CONFLICT)로 바꾼다 (R-16)
 
 		// 8. 이전 최고 입찰자에게 OUTBID 알림 (즉시구매 포함).
 		//    트랜잭션 안에서 발행하고, 알림 쪽이 커밋 후(AFTER_COMMIT)에 받으므로 롤백되면 알림도 가지 않는다
