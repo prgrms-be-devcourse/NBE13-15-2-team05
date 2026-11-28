@@ -91,7 +91,6 @@ public class AuctionController {
             @RequestParam(required = false) AuctionStatus status,   // null이면 전체 상태
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
 
-        // TODO: auctionService.getMyAuctions(loginUser.id(), status, pageable) 구현 후 연결
-        throw new UnsupportedOperationException("내 판매 목록은 아직 구현되지 않았습니다.");
+        return ApiResponse.ok(PageResponse.from(auctionService.getUserAuctions(loginUser.id(), status, pageable)));
     }
 }

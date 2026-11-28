@@ -1,5 +1,6 @@
 package com.team5.auction.auction.repository;
 
+import com.team5.auction.user.domain.User;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -41,4 +42,33 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 		@Param("categoryId") Long categoryId,
 		@Param("status") AuctionStatus status,
 		Pageable pageable);
+
+	@Query(value = """
+		select new com.team5.auction.auction.dto.AuctionListResponse(
+			a.id,
+			a.title,
+			(select i.url from AuctionImage i
+			  where i.auction = a
+			    and i.sortOrder = (select min(i2.sortOrder) from AuctionImage i2 where i2.auction = a)),
+			c.name,
+			a.currentPrice,
+			a.buyNowPrice,
+			a.bidCount,
+			a.status,
+			a.endAt)
+		from Auction a
+		join a.category c
+		where (:status is null or a.status = :status)
+				and a.seller = :user
+		""",
+			countQuery = """
+		select count(a)
+		from Auction a
+		where (:status is null or a.status = :status)
+				and a.seller = :user
+		""")
+	Page<AuctionListResponse> findUserAuctionList(
+			@Param("user") User user,
+			@Param("status") AuctionStatus status,
+			Pageable pageable);
 }

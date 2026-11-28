@@ -21,10 +21,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.auction.domain.AuctionImage;
+import com.team5.auction.auction.domain.AuctionStatus;
 import com.team5.auction.auction.dto.AuctionCreateRequest;
+import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.repository.AuctionRepository;
 import com.team5.auction.category.domain.Category;
@@ -218,6 +223,29 @@ class AuctionServiceTest {
 		Auction saved = auctionService.create(1L, request(7, Collections.nCopies(10, "https://example.com/a.jpg")));
 
 		assertThat(saved.getImages()).hasSize(10);
+	}
+
+	// ===== 내 판매 목록 =====
+
+	@Test
+	void 내_판매_목록은_회원을_찾아_저장소의_조회_결과를_그대로_돌려준다() {
+		PageRequest pageable = PageRequest.of(0, 20);
+		Page<AuctionListResponse> expected = new PageImpl<>(List.of(), pageable, 0);
+		given(userRepository.findById(1L)).willReturn(Optional.of(seller));
+		given(auctionRepository.findUserAuctionList(seller, AuctionStatus.ACTIVE, pageable)).willReturn(expected);
+
+		Page<AuctionListResponse> result = auctionService.getUserAuctions(1L, AuctionStatus.ACTIVE, pageable);
+
+		assertThat(result).isSameAs(expected);
+	}
+
+	@Test
+	void 내_판매_목록_조회시_회원이_없으면_USER_NOT_FOUND이고_목록을_조회하지_않는다() {
+		given(userRepository.findById(1L)).willReturn(Optional.empty());
+
+		assertErrorCode(() -> auctionService.getUserAuctions(1L, null, PageRequest.of(0, 20)),
+			UserErrorCode.USER_NOT_FOUND);
+		then(auctionRepository).should(never()).findUserAuctionList(any(), any(), any());
 	}
 
 	private void assertErrorCode(ThrowingCallable call, ErrorCode expected) {
