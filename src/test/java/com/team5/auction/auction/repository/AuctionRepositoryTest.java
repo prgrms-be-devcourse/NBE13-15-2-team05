@@ -32,7 +32,7 @@ import com.team5.auction.user.domain.User;
 import jakarta.persistence.EntityManager;
 
 /**
- * 경매 목록 조회 쿼리(findAuctionList)를 실제 MySQL(Testcontainers)에서 확인합니다.
+ * 경매 목록 조회 쿼리(findAuctionList)와 내 판매 목록 쿼리(findUserAuctionList)를 실제 MySQL(Testcontainers)에서 확인합니다.
  * JPQL 문자열·서브쿼리·Pageable 정렬은 Mockito로는 검증할 수 없어서 DB를 띄웁니다. Docker가 필요합니다.
  *
  * <pre>
@@ -64,12 +64,13 @@ class AuctionRepositoryTest {
 	@Autowired
 	private EntityManager em;
 
+	private User seller;
 	private Category electronics;
 	private Category clothes;
 
 	@BeforeEach
 	void setUp() {
-		User seller = User.createUser("seller@test.com", "password", "판매자", null);
+		seller = User.createUser("seller@test.com", "password", "판매자", null);
 		electronics = Category.create("전자기기");
 		clothes = Category.create("의류");
 		em.persist(seller);
@@ -202,7 +203,106 @@ class AuctionRepositoryTest {
 		assertThat(item.endAt()).isEqualTo(NOW.plusDays(2));
 	}
 
+	// ===== 내 판매 목록 (findUserAuctionList) =====
+	// setUp의 A~F는 모두 seller의 경매. 다른 판매자의 경매 G, H는 아래 테스트에서만 추가한다.
+	// G, H는 가장 최근에 생성되게 잡아서, 판매자 필터가 빠지면 최신순 맨 앞에 끼어들게 했다.
+
+	@Test
+	void 내_판매_목록은_다른_판매자의_경매를_포함하지_않는다() {
+		saveOtherSellerAuctions();
+
+		Page<AuctionListResponse> page = findMyList(seller, null);
+
+		assertThat(titles(page)).doesNotContain("G", "H");
+		assertThat(page.getTotalElements()).isEqualTo(6);
+	}
+
+	@Test
+	void 상태를_지정하지_않으면_내_경매를_모든_상태로_조회한다() {
+		saveOtherSellerAuctions();
+
+		Page<AuctionListResponse> page = findMyList(seller, null);
+
+		// 최신순: B(1일 전) C(2일 전) E(3일 전) D(4일 전) A(5일 전) F(6일 전, FAILED)
+		assertThat(titles(page)).containsExactly("B", "C", "E", "D", "A", "F");
+	}
+
+	@Test
+	void 상태를_지정하면_그_상태의_내_경매만_조회한다() {
+		saveOtherSellerAuctions();
+
+		Page<AuctionListResponse> active = findMyList(seller, AuctionStatus.ACTIVE);
+		Page<AuctionListResponse> failed = findMyList(seller, AuctionStatus.FAILED);
+
+		assertThat(titles(active)).containsExactly("B", "C", "E", "D", "A");
+		assertThat(active.getTotalElements()).isEqualTo(5);
+		assertThat(titles(failed)).containsExactly("F");
+		assertThat(failed.getTotalElements()).isEqualTo(1);
+	}
+
+	@Test
+	void 등록한_경매가_없는_회원은_빈_목록을_받는다() {
+		saveOtherSellerAuctions();
+		User newbie = User.createUser("newbie@test.com", "password", "신규회원", null);
+		em.persist(newbie);
+		em.flush();
+		em.clear();
+
+		Page<AuctionListResponse> page = findMyList(newbie, null);
+
+		assertThat(page.getContent()).isEmpty();
+		assertThat(page.getTotalElements()).isZero();
+	}
+
+	@Test
+	void 내_판매_목록도_페이지로_나누고_전체_건수는_내_경매_기준이다() {
+		saveOtherSellerAuctions();
+		PageRequest firstPage = PageRequest.of(0, 4, Sort.by(Sort.Direction.DESC, "createdAt"));
+		PageRequest secondPage = PageRequest.of(1, 4, Sort.by(Sort.Direction.DESC, "createdAt"));
+
+		Page<AuctionListResponse> first = auctionRepository.findUserAuctionList(seller, null, firstPage);
+		Page<AuctionListResponse> second = auctionRepository.findUserAuctionList(seller, null, secondPage);
+
+		// countQuery에도 판매자 조건이 있어야 전체 건수가 8(G, H 포함)이 아니라 6이 된다
+		assertThat(titles(first)).containsExactly("B", "C", "E", "D");
+		assertThat(first.getTotalElements()).isEqualTo(6);
+		assertThat(first.getTotalPages()).isEqualTo(2);
+		assertThat(titles(second)).containsExactly("A", "F");
+		assertThat(second.hasNext()).isFalse();
+	}
+
+	@Test
+	void 내_판매_목록_항목에도_대표_이미지와_카테고리가_담긴다() {
+		Page<AuctionListResponse> page = findMyList(seller, AuctionStatus.FAILED);
+
+		AuctionListResponse item = page.getContent().getFirst();
+		assertThat(item.title()).isEqualTo("F");
+		assertThat(item.categoryName()).isEqualTo("의류");
+		assertThat(item.thumbnailUrl()).isEqualTo("https://img.test/F-main.jpg");
+		assertThat(item.status()).isEqualTo(AuctionStatus.FAILED);
+	}
+
 	// ===== 헬퍼 =====
+
+	/** 컨트롤러 기본값과 같은 최신순(createdAt DESC)으로 내 판매 목록을 조회합니다. */
+	private Page<AuctionListResponse> findMyList(User user, AuctionStatus status) {
+		return auctionRepository.findUserAuctionList(user, status,
+			PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt")));
+	}
+
+	/** 다른 판매자의 경매 G(ACTIVE), H(FAILED)를 추가합니다. 둘 다 seller의 경매보다 최근에 생성됩니다. */
+	private void saveOtherSellerAuctions() {
+		User other = User.createUser("other@test.com", "password", "다른판매자", null);
+		Category electronicsRef = em.getReference(Category.class, electronics.getId());
+		Category clothesRef = em.getReference(Category.class, clothes.getId());
+		em.persist(other);
+
+		saveAuction(other, electronicsRef, "G", AuctionStatus.ACTIVE, NOW.plusDays(4), NOW.minusHours(1), 40_000);
+		saveAuction(other, clothesRef, "H", AuctionStatus.FAILED, NOW.minusHours(1), NOW.minusHours(2), 60_000);
+
+		em.flush();
+		em.clear();
+	}
 
 	private Page<AuctionListResponse> findList(Long categoryId, AuctionStatus status, Sort sort) {
 		return auctionRepository.findAuctionList(categoryId, status, PageRequest.of(0, 20, sort));

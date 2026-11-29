@@ -90,6 +90,15 @@ public class AuctionService {
         return auctionRepository.findAuctionList(categoryId, status, pageable);
     }
 
+    //유저 경매 목록 조회
+    public Page<AuctionListResponse> getUserAuctions(Long userId, AuctionStatus status, Pageable pageable) {
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
+
+        return auctionRepository.findUserAuctionList(user, status, pageable);
+    }
+
 
     // 경매 기간 검증
     private void validatePeriod(int durationDays) {
