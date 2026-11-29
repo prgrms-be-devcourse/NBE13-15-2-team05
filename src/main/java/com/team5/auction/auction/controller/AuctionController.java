@@ -60,7 +60,6 @@ public class AuctionController {
     }
 
 
-    // ===== 아래는 틀만 잡아 둔 API (TODO) =====
     // 경매 수정 - 판매자만
     // 요청: 등록과 같은 필드(durationDays 제외), 보낸 것만 수정 / 응답: 상세 ②
     // 에러: AUCTION_NOT_OWNER, AUCTION_NOT_EDITABLE + 등록 검증
@@ -70,9 +69,10 @@ public class AuctionController {
             @PathVariable Long auctionId,
             @Valid @RequestBody AuctionUpdateRequest request) {
 
-        // TODO: auctionService.update(loginUser.id(), auctionId, request) 구현 후 연결
-        throw new UnsupportedOperationException("경매 수정은 아직 구현되지 않았습니다.");
+        return ApiResponse.ok(auctionService.update(loginUser.id(), auctionId, request));
     }
+
+    // ===== 아래는 틀만 잡아 둔 API (TODO) =====
 
     // 경매 취소 - 판매자만 (입찰 0건일 때만, R-06)
     // 에러: AUCTION_NOT_OWNER, AUCTION_NOT_EDITABLE / 취소 시 AuctionCanceledEvent(byAdmin = false)

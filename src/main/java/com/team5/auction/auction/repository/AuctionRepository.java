@@ -1,9 +1,13 @@
 package com.team5.auction.auction.repository;
 
+import java.util.Optional;
+
 import com.team5.auction.user.domain.User;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -71,4 +75,13 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 			@Param("user") User user,
 			@Param("status") AuctionStatus status,
 			Pageable pageable);
+
+	/**
+	 * 수정·취소용 조회. 커밋할 때 version을 무조건 올린다.
+	 * 이미지(mappedBy 컬렉션)만 바꾸면 Auction 행이 바뀌지 않아 version이 그대로라서,
+	 * 그사이 들어온 입찰과의 충돌(R-06, R-16)을 놓친다. 강제로 올려 한쪽만 성공하게 한다.
+	 */
+	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
+	@Query("select a from Auction a where a.id = :id")
+	Optional<Auction> findForEditById(@Param("id") Long id);
 }

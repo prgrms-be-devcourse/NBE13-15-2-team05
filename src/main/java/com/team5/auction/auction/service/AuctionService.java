@@ -5,6 +5,7 @@ import com.team5.auction.auction.domain.AuctionStatus;
 import com.team5.auction.auction.dto.AuctionCreateRequest;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.auction.dto.AuctionResponse;
+import com.team5.auction.auction.dto.AuctionUpdateRequest;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.repository.AuctionRepository;
 import com.team5.auction.bid.service.BidUnitPolicy;
@@ -115,6 +116,45 @@ public class AuctionService {
         boolean mine = auction.isSeller(viewerId);   // null이면 false
 
         return AuctionResponse.of(auction, minimumNextBid, mine);
+    }
+
+    //경매 수정 - 판매자 본인 + 입찰 0건인 진행 중 경매만 (R-06)
+    // 보낸 필드만 수정하고, 가격 규칙은 기존 값과 합친 최종 값으로 검사한다.
+    @Transactional
+    public AuctionResponse update(Long userId, Long auctionId, AuctionUpdateRequest request) {
+
+        Auction auction = auctionRepository.findForEditById(auctionId)
+                .orElseThrow(() -> new BusinessException(AuctionErrorCode.AUCTION_NOT_FOUND));
+
+        if (!auction.isSeller(userId)) {
+            throw new BusinessException(AuctionErrorCode.AUCTION_NOT_OWNER);
+        }
+        if (!auction.isEditable()) {
+            throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);
+        }
+
+        // 시작가만 바꿔도 기존 즉시구매가보다 작아야 하므로 합친 값으로 검사 (R-03, R-08)
+        long startPrice = request.startPrice() != null ? request.startPrice() : auction.getStartPrice();
+        Long buyNowPrice = request.buyNowPrice() != null ? request.buyNowPrice() : auction.getBuyNowPrice();
+        validatePrices(startPrice, buyNowPrice);
+
+        if (request.imageUrls() != null) {
+            validateImages(request.imageUrls());
+        }
+        //카테고리 검증 코드
+        Category category = null;
+        if (request.categoryId() != null) {
+            category = categoryRepository.findById(request.categoryId())
+                    .orElseThrow(() -> new BusinessException(CategoryErrorCode.CATEGORY_NOT_FOUND));
+        }
+
+        auction.update(category, request.title(), request.description(), request.startPrice(), request.buyNowPrice());
+        if (request.imageUrls() != null) {
+            auction.replaceImages(request.imageUrls());     //이미지 교체 코드(기존 이미지 전부 교체)
+        }
+
+        long minimumNextBid = auction.minimumBid(bidUnitPolicy.unitFor(auction.getCurrentPrice()));
+        return AuctionResponse.of(auction, minimumNextBid, true);   // 판매자 본인만 수정하므로 mine = true
     }
 
 

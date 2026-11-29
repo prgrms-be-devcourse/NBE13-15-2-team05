@@ -22,6 +22,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import com.team5.auction.auction.domain.Auction;
+import com.team5.auction.auction.domain.AuctionImage;
 import com.team5.auction.auction.domain.AuctionStatus;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.category.domain.Category;
@@ -302,6 +303,79 @@ class AuctionRepositoryTest {
 
 		em.flush();
 		em.clear();
+	}
+
+	// ===== 경매 수정 =====
+
+	@Test
+	void 이미지를_교체하면_기존_이미지는_삭제되고_새_이미지만_순서대로_남는다() {
+		Auction auction = findByTitle("A");
+
+		auction.replaceImages(List.of("https://img.test/new-1.jpg", "https://img.test/new-2.jpg"));
+		em.flush();
+		em.clear();
+
+		Auction reloaded = auctionRepository.findById(auction.getId()).orElseThrow();
+		assertThat(reloaded.getImages())
+			.extracting(AuctionImage::getUrl)
+			.containsExactly("https://img.test/new-1.jpg", "https://img.test/new-2.jpg");
+		Long imageCount = em.createQuery(
+				"select count(i) from AuctionImage i where i.auction.id = :id", Long.class)
+			.setParameter("id", auction.getId())
+			.getSingleResult();
+		assertThat(imageCount).isEqualTo(2L);   // 기존 3장은 orphanRemoval로 삭제
+	}
+
+	@Test
+	void 수정한_값이_DB에_반영된다() {
+		Auction auction = findByTitle("A");
+
+		auction.update(clothes, "새 제목", "새 설명", 20_000L, 80_000L);
+		em.flush();
+		em.clear();
+
+		Auction reloaded = auctionRepository.findById(auction.getId()).orElseThrow();
+		assertThat(reloaded.getTitle()).isEqualTo("새 제목");
+		assertThat(reloaded.getDescription()).isEqualTo("새 설명");
+		assertThat(reloaded.getCategory().getId()).isEqualTo(clothes.getId());
+		assertThat(reloaded.getStartPrice()).isEqualTo(20_000L);
+		assertThat(reloaded.getCurrentPrice()).isEqualTo(20_000L);
+		assertThat(reloaded.getBuyNowPrice()).isEqualTo(80_000L);
+	}
+
+	@Test
+	void 정보를_수정하면_version이_올라간다() {
+		Auction auction = findByTitle("A");
+		Long before = auction.getVersion();
+
+		auction.update(null, "새 제목", null, null, null);
+		em.flush();
+		em.clear();
+
+		assertThat(auctionRepository.findById(auction.getId()).orElseThrow().getVersion()).isGreaterThan(before);
+	}
+
+	/**
+	 * 이미지는 mappedBy 컬렉션이라 바꿔도 Auction 행이 바뀌지 않아 version이 그대로다.
+	 * 그래서 수정은 findForEditById(OPTIMISTIC_FORCE_INCREMENT)로 조회한다.
+	 * 강제 증가는 커밋 시점에 일어나 롤백되는 이 테스트에서는 볼 수 없고, AuctionUpdateConcurrencyTest에서 확인한다.
+	 */
+	@Test
+	void 이미지만_교체하면_Auction의_version은_그대로다() {
+		Auction auction = findByTitle("A");
+		Long before = auction.getVersion();
+
+		auction.replaceImages(List.of("https://img.test/new-1.jpg"));
+		em.flush();
+		em.clear();
+
+		assertThat(auctionRepository.findById(auction.getId()).orElseThrow().getVersion()).isEqualTo(before);
+	}
+
+	private Auction findByTitle(String title) {
+		return em.createQuery("select a from Auction a where a.title = :title", Auction.class)
+			.setParameter("title", title)
+			.getSingleResult();
 	}
 
 	private Page<AuctionListResponse> findList(Long categoryId, AuctionStatus status, Sort sort) {
