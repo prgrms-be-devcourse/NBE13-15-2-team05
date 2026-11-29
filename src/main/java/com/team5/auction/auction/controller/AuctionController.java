@@ -44,7 +44,7 @@ public class AuctionController {
         return ApiResponse.ok(PageResponse.from(auctionService.getAuctions(categoryId, status, pageable)));
     }
 
-    // ===== 아래는 틀만 잡아 둔 API (TODO) =====
+
 
     // 경매 상세 조회 - 전체(비로그인 가능)
     // 응답: 상세 ② { id, title, description, category{id,name}, sellerNickname, imageUrls[], startPrice, currentPrice,
@@ -55,10 +55,12 @@ public class AuctionController {
             @AuthenticationPrincipal LoginUser loginUser,   // 비로그인이면 null → mine = false
             @PathVariable Long auctionId) {
 
-        // TODO: auctionService.getAuction(auctionId, viewerId) 구현 후 연결
-        throw new UnsupportedOperationException("경매 상세 조회는 아직 구현되지 않았습니다.");
+        Long viewerId = (loginUser != null) ? loginUser.id() : null;
+        return ApiResponse.ok(auctionService.getAuctionDetail(auctionId, viewerId));
     }
 
+
+    // ===== 아래는 틀만 잡아 둔 API (TODO) =====
     // 경매 수정 - 판매자만
     // 요청: 등록과 같은 필드(durationDays 제외), 보낸 것만 수정 / 응답: 상세 ②
     // 에러: AUCTION_NOT_OWNER, AUCTION_NOT_EDITABLE + 등록 검증

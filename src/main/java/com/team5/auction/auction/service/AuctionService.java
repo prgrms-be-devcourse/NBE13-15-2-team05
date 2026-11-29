@@ -4,8 +4,10 @@ import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.auction.domain.AuctionStatus;
 import com.team5.auction.auction.dto.AuctionCreateRequest;
 import com.team5.auction.auction.dto.AuctionListResponse;
+import com.team5.auction.auction.dto.AuctionResponse;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.repository.AuctionRepository;
+import com.team5.auction.bid.service.BidUnitPolicy;
 import com.team5.auction.category.domain.Category;
 import com.team5.auction.category.exception.CategoryErrorCode;
 import com.team5.auction.category.repository.CategoryRepository;
@@ -46,6 +48,9 @@ public class AuctionService {
     private final AuctionRepository auctionRepository;
     private final UserRepository userRepository;
     private final CategoryRepository categoryRepository;
+
+    // 입찰 단위 정책 (R-13). 상세조회의 minimumNextBid 계산용
+    private final BidUnitPolicy bidUnitPolicy;
 
 
     @Transactional
@@ -97,6 +102,19 @@ public class AuctionService {
                 .orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
 
         return auctionRepository.findUserAuctionList(user, status, pageable);
+    }
+
+    //경매 상세조회
+    // viewerId: 비로그인이면 null → mine = false
+    public AuctionResponse getAuctionDetail(Long auctionId, Long viewerId) {
+
+        Auction auction = auctionRepository.findById(auctionId)
+                .orElseThrow(() -> new BusinessException(AuctionErrorCode.AUCTION_NOT_FOUND));
+
+        long minimumNextBid = auction.minimumBid(bidUnitPolicy.unitFor(auction.getCurrentPrice()));
+        boolean mine = auction.isSeller(viewerId);   // null이면 false
+
+        return AuctionResponse.of(auction, minimumNextBid, mine);
     }
 
 
