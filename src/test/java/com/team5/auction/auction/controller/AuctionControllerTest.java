@@ -34,6 +34,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.auction.domain.AuctionStatus;
 import com.team5.auction.auction.dto.AuctionListResponse;
+import com.team5.auction.auction.dto.AuctionResponse;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.service.AuctionService;
 import com.team5.auction.category.exception.CategoryErrorCode;
@@ -266,6 +267,74 @@ class AuctionControllerTest {
 			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
 			.andExpect(jsonPath("$.error.fieldErrors[?(@.field == 'categoryId')]").exists());
 		then(auctionService).should(never()).getAuctions(any(), any(), any());
+	}
+
+	// ===== 경매 상세 조회 GET /api/auctions/{auctionId} =====
+
+	@Test
+	void 상세는_로그인하지_않아도_조회할_수_있고_viewerId로_null을_넘긴다() throws Exception {
+		given(auctionService.getAuctionDetail(any(), any())).willReturn(detailResponse(false));
+
+		mockMvc.perform(get("/api/auctions/1"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.success").value(true))
+			.andExpect(jsonPath("$.data.mine").value(false));
+
+		then(auctionService).should().getAuctionDetail(eq(1L), isNull());
+	}
+
+	@Test
+	void 로그인한_회원이_상세를_조회하면_회원ID를_viewerId로_넘긴다() throws Exception {
+		given(auctionService.getAuctionDetail(any(), any())).willReturn(detailResponse(true));
+
+		mockMvc.perform(get("/api/auctions/1").with(loginUser(7L)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.mine").value(true));
+
+		then(auctionService).should().getAuctionDetail(eq(1L), eq(7L));
+	}
+
+	@Test
+	void 상세를_명세서_형식으로_돌려준다() throws Exception {
+		given(auctionService.getAuctionDetail(any(), any())).willReturn(detailResponse(false));
+
+		mockMvc.perform(get("/api/auctions/1"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.id").value(1))
+			.andExpect(jsonPath("$.data.title").value("맥북 프로"))
+			.andExpect(jsonPath("$.data.category.id").value(10))
+			.andExpect(jsonPath("$.data.category.name").value("전자기기"))
+			.andExpect(jsonPath("$.data.sellerNickname").value("판매자"))
+			.andExpect(jsonPath("$.data.imageUrls[0]").value("https://img.test/a.jpg"))
+			.andExpect(jsonPath("$.data.imageUrls[1]").value("https://img.test/b.jpg"))
+			.andExpect(jsonPath("$.data.currentPrice").value(20_000))
+			.andExpect(jsonPath("$.data.minimumNextBid").value(21_000))
+			.andExpect(jsonPath("$.data.status").value("ACTIVE"));
+	}
+
+	@Test
+	void 상세_조회할_경매가_없으면_404와_AUCTION_NOT_FOUND를_돌려준다() throws Exception {
+		given(auctionService.getAuctionDetail(any(), any()))
+			.willThrow(new BusinessException(AuctionErrorCode.AUCTION_NOT_FOUND));
+
+		mockMvc.perform(get("/api/auctions/999"))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.success").value(false))
+			.andExpect(jsonPath("$.error.code").value(AuctionErrorCode.AUCTION_NOT_FOUND.code()));
+	}
+
+	@Test
+	void 상세_조회의_경매ID가_숫자가_아니면_400을_돌려준다() throws Exception {
+		mockMvc.perform(get("/api/auctions/abc"))
+			.andExpect(status().isBadRequest());
+		then(auctionService).should(never()).getAuctionDetail(any(), any());
+	}
+
+	private AuctionResponse detailResponse(boolean mine) {
+		return new AuctionResponse(1L, "맥북 프로", "거의 새것", new AuctionResponse.CategoryInfo(10L, "전자기기"),
+			"판매자", List.of("https://img.test/a.jpg", "https://img.test/b.jpg"),
+			10_000L, 20_000L, 50_000L, 21_000L, 1, AuctionStatus.ACTIVE,
+			LocalDateTime.of(2026, 11, 25, 10, 0), LocalDateTime.of(2026, 12, 2, 10, 0), 0, mine);
 	}
 
 	/** 토큰 발급 없이 테스트하려고, JWT 필터가 넣어줄 LoginUser를 직접 SecurityContext에 넣습니다. */
