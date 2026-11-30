@@ -135,6 +135,7 @@ public class TradeServiceImpl implements TradeService {
 	private void confirm(Trade trade) {
 		// SHIPPED → CONFIRMED
 		trade.confirm(LocalDateTime.now(clock));
+		tradeRepository.flush();
 
 		// 구매자 포인트 차감, 판매자 정산 (R-53)
 		pointService.confirmPurchase(trade.getId(), trade.getBuyer().getId(), trade.getPrice(),
@@ -190,6 +191,7 @@ public class TradeServiceImpl implements TradeService {
 	private void cancel(Trade trade, CancelReason reason) {
 		// PAID·SHIPPED → CANCELED
 		trade.cancel(reason, LocalDateTime.now(clock));
+		tradeRepository.flush();
 
 		// 구매자에게 거래 금액 전액 환불
 		pointService.refund(trade.getId(), trade.getBuyer().getId(), trade.getPrice());
