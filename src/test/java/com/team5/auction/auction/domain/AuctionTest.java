@@ -147,6 +147,36 @@ class AuctionTest {
 				tuple("https://example.com/c.jpg", 1));
 	}
 
+	// ---- 취소 ----
+
+	@Test
+	void 진행중_경매를_취소하면_CANCELED가_된다() {
+		Auction auction = createAuction(7);
+
+		auction.cancel();
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.CANCELED);
+	}
+
+	@Test
+	void 운영자_취소를_위해_입찰이_있어도_진행중이면_취소된다() {
+		Auction auction = createAuction(7);
+		auction.applyBid(mock(User.class), 20_000L, START_AT.plusHours(1));
+
+		auction.cancel();
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.CANCELED);
+	}
+
+	@Test
+	void 진행중이_아닌_경매를_취소하면_예외가_나고_상태는_그대로다() {
+		Auction auction = createAuction(7);
+		auction.markBoughtNow();
+
+		assertThatThrownBy(auction::cancel).isInstanceOf(IllegalStateException.class);
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.BOUGHT_NOW);
+	}
+
 	@Test
 	void 수정할_수_없는_경매를_수정하면_예외가_난다() {
 		Auction auction = createAuction(7);
