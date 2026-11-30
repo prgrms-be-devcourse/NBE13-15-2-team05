@@ -55,7 +55,7 @@ public class Auction extends BaseEntity {
 	private String title;
 
 	@Lob
-	@Column(nullable = false)
+	@Column(nullable = false,columnDefinition = "TEXT")
 	private String description;
 
 	@Column(nullable = false)
@@ -184,7 +184,39 @@ public class Auction extends BaseEntity {
 
 	/** status == ACTIVE && bidCount == 0 (R-06) */
 	public boolean isEditable() {
-		throw new UnsupportedOperationException("TODO(경매)");
+		return status == AuctionStatus.ACTIVE && bidCount == 0;
+	}
+
+	/**
+	 * 경매 정보 수정 (R-06). null인 값은 기존 값을 유지한다.
+	 * 가격·이미지 검증은 서비스가 끝낸 뒤 호출한다.
+	 */
+	public void update(Category category, String title, String description, Long startPrice, Long buyNowPrice) {
+		if (!isEditable())
+			throw new IllegalStateException("입찰이 없는 ACTIVE 경매만 수정 가능");
+
+		if (category != null)
+			this.category = category;
+		if (title != null)
+			this.title = title;
+		if (description != null)
+			this.description = description;
+		if (startPrice != null) {
+			this.startPrice = startPrice;
+			this.currentPrice = startPrice;   // 입찰 0건이라 현재가 = 시작가
+		}
+		if (buyNowPrice != null)
+			this.buyNowPrice = buyNowPrice;
+	}
+
+	/** 이미지를 전부 교체한다. 기존 이미지는 orphanRemoval로 삭제된다. */
+	public void replaceImages(List<String> imageUrls) {
+		if (!isEditable())
+			throw new IllegalStateException("입찰이 없는 ACTIVE 경매만 수정 가능");
+
+		images.clear();
+		for (int i = 0; i < imageUrls.size(); i++)
+			addImage(imageUrls.get(i), i);
 	}
 
 	@Builder

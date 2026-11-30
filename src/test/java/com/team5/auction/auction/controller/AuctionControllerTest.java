@@ -6,15 +6,25 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import static org.assertj.core.api.Assertions.*;
+
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -23,6 +33,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.team5.auction.auction.domain.Auction;
+import com.team5.auction.auction.domain.AuctionStatus;
+import com.team5.auction.auction.dto.AuctionListResponse;
+import com.team5.auction.auction.dto.AuctionResponse;
+import com.team5.auction.auction.dto.AuctionUpdateRequest;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.service.AuctionService;
 import com.team5.auction.category.exception.CategoryErrorCode;
@@ -172,6 +186,250 @@ class AuctionControllerTest {
 				.content(VALID_BODY))
 			.andExpect(status().isUnauthorized());
 		then(auctionService).should(never()).create(any(), any());
+	}
+
+	// ===== 경매 목록 조회 GET /api/auctions =====
+
+	@Test
+	void 목록을_파라미터_없이_조회하면_기본값으로_조회한다() throws Exception {
+		given(auctionService.getAuctions(any(), any(), any())).willReturn(Page.empty());
+
+		mockMvc.perform(get("/api/auctions"))
+			.andExpect(status().isOk());
+
+		ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+		then(auctionService).should().getAuctions(isNull(), eq(AuctionStatus.ACTIVE), pageable.capture());
+		assertThat(pageable.getValue().getPageNumber()).isZero();
+		assertThat(pageable.getValue().getPageSize()).isEqualTo(20);
+		assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.ASC, "endAt"));
+	}
+
+	@Test
+	void 목록은_로그인하지_않아도_조회할_수_있다() throws Exception {
+		given(auctionService.getAuctions(any(), any(), any())).willReturn(Page.empty());
+
+		mockMvc.perform(get("/api/auctions"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.success").value(true));
+	}
+
+	@Test
+	void 목록_조회_파라미터를_서비스에_그대로_넘긴다() throws Exception {
+		given(auctionService.getAuctions(any(), any(), any())).willReturn(Page.empty());
+
+		mockMvc.perform(get("/api/auctions")
+				.param("categoryId", "3")
+				.param("status", "FAILED")
+				.param("page", "2")
+				.param("size", "5")
+				.param("sort", "currentPrice,desc"))
+			.andExpect(status().isOk());
+
+		ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+		then(auctionService).should().getAuctions(eq(3L), eq(AuctionStatus.FAILED), pageable.capture());
+		assertThat(pageable.getValue().getPageNumber()).isEqualTo(2);
+		assertThat(pageable.getValue().getPageSize()).isEqualTo(5);
+		assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.DESC, "currentPrice"));
+	}
+
+	@Test
+	void 목록을_PageResponse_형식으로_돌려준다() throws Exception {
+		AuctionListResponse item = new AuctionListResponse(1L, "맥북 프로", "https://img.test/main.jpg", "전자기기",
+			50_000L, null, 0, AuctionStatus.ACTIVE, LocalDateTime.of(2026, 11, 30, 20, 0));
+		given(auctionService.getAuctions(any(), any(), any()))
+			.willReturn(new PageImpl<>(List.of(item), PageRequest.of(0, 1), 3));
+
+		mockMvc.perform(get("/api/auctions").param("size", "1"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.content[0].id").value(1))
+			.andExpect(jsonPath("$.data.content[0].title").value("맥북 프로"))
+			.andExpect(jsonPath("$.data.content[0].thumbnailUrl").value("https://img.test/main.jpg"))
+			.andExpect(jsonPath("$.data.content[0].categoryName").value("전자기기"))
+			.andExpect(jsonPath("$.data.content[0].buyNowPrice").doesNotExist())
+			.andExpect(jsonPath("$.data.page").value(0))
+			.andExpect(jsonPath("$.data.size").value(1))
+			.andExpect(jsonPath("$.data.totalElements").value(3))
+			.andExpect(jsonPath("$.data.totalPages").value(3))
+			.andExpect(jsonPath("$.data.hasNext").value(true));
+	}
+
+	@Test
+	void 목록_조회의_상태값이_잘못되면_400을_돌려준다() throws Exception {
+		mockMvc.perform(get("/api/auctions").param("status", "WRONG"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+			.andExpect(jsonPath("$.error.fieldErrors[?(@.field == 'status')]").exists());
+		then(auctionService).should(never()).getAuctions(any(), any(), any());
+	}
+
+	@Test
+	void 목록_조회의_카테고리ID가_숫자가_아니면_400을_돌려준다() throws Exception {
+		mockMvc.perform(get("/api/auctions").param("categoryId", "abc"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+			.andExpect(jsonPath("$.error.fieldErrors[?(@.field == 'categoryId')]").exists());
+		then(auctionService).should(never()).getAuctions(any(), any(), any());
+	}
+
+	// ===== 경매 상세 조회 GET /api/auctions/{auctionId} =====
+
+	@Test
+	void 상세는_로그인하지_않아도_조회할_수_있고_viewerId로_null을_넘긴다() throws Exception {
+		given(auctionService.getAuctionDetail(any(), any())).willReturn(detailResponse(false));
+
+		mockMvc.perform(get("/api/auctions/1"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.success").value(true))
+			.andExpect(jsonPath("$.data.mine").value(false));
+
+		then(auctionService).should().getAuctionDetail(eq(1L), isNull());
+	}
+
+	@Test
+	void 로그인한_회원이_상세를_조회하면_회원ID를_viewerId로_넘긴다() throws Exception {
+		given(auctionService.getAuctionDetail(any(), any())).willReturn(detailResponse(true));
+
+		mockMvc.perform(get("/api/auctions/1").with(loginUser(7L)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.mine").value(true));
+
+		then(auctionService).should().getAuctionDetail(eq(1L), eq(7L));
+	}
+
+	@Test
+	void 상세를_명세서_형식으로_돌려준다() throws Exception {
+		given(auctionService.getAuctionDetail(any(), any())).willReturn(detailResponse(false));
+
+		mockMvc.perform(get("/api/auctions/1"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.id").value(1))
+			.andExpect(jsonPath("$.data.title").value("맥북 프로"))
+			.andExpect(jsonPath("$.data.category.id").value(10))
+			.andExpect(jsonPath("$.data.category.name").value("전자기기"))
+			.andExpect(jsonPath("$.data.sellerNickname").value("판매자"))
+			.andExpect(jsonPath("$.data.imageUrls[0]").value("https://img.test/a.jpg"))
+			.andExpect(jsonPath("$.data.imageUrls[1]").value("https://img.test/b.jpg"))
+			.andExpect(jsonPath("$.data.currentPrice").value(20_000))
+			.andExpect(jsonPath("$.data.minimumNextBid").value(21_000))
+			.andExpect(jsonPath("$.data.status").value("ACTIVE"));
+	}
+
+	@Test
+	void 상세_조회할_경매가_없으면_404와_AUCTION_NOT_FOUND를_돌려준다() throws Exception {
+		given(auctionService.getAuctionDetail(any(), any()))
+			.willThrow(new BusinessException(AuctionErrorCode.AUCTION_NOT_FOUND));
+
+		mockMvc.perform(get("/api/auctions/999"))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.success").value(false))
+			.andExpect(jsonPath("$.error.code").value(AuctionErrorCode.AUCTION_NOT_FOUND.code()));
+	}
+
+	@Test
+	void 상세_조회의_경매ID가_숫자가_아니면_400을_돌려준다() throws Exception {
+		mockMvc.perform(get("/api/auctions/abc"))
+			.andExpect(status().isBadRequest());
+		then(auctionService).should(never()).getAuctionDetail(any(), any());
+	}
+
+	private AuctionResponse detailResponse(boolean mine) {
+		return new AuctionResponse(1L, "맥북 프로", "거의 새것", new AuctionResponse.CategoryInfo(10L, "전자기기"),
+			"판매자", List.of("https://img.test/a.jpg", "https://img.test/b.jpg"),
+			10_000L, 20_000L, 50_000L, 21_000L, 1, AuctionStatus.ACTIVE,
+			LocalDateTime.of(2026, 11, 25, 10, 0), LocalDateTime.of(2026, 12, 2, 10, 0), 0, mine);
+	}
+
+	// ===== 경매 수정 PATCH /api/auctions/{auctionId} =====
+
+	@Test
+	void 경매를_수정하면_200과_상세_응답을_돌려준다() throws Exception {
+		given(auctionService.update(eq(7L), eq(1L), any())).willReturn(detailResponse(true));
+
+		mockMvc.perform(patch("/api/auctions/1")
+				.with(loginUser(7L))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"title\": \"맥북 프로\"}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.success").value(true))
+			.andExpect(jsonPath("$.data.id").value(1))
+			.andExpect(jsonPath("$.data.mine").value(true));
+	}
+
+	@Test
+	void 보내지_않은_필드는_null로_서비스에_넘긴다() throws Exception {
+		given(auctionService.update(any(), any(), any())).willReturn(detailResponse(true));
+
+		mockMvc.perform(patch("/api/auctions/1")
+				.with(loginUser(7L))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"startPrice\": 20000}"))
+			.andExpect(status().isOk());
+
+		ArgumentCaptor<AuctionUpdateRequest> request = ArgumentCaptor.forClass(AuctionUpdateRequest.class);
+		then(auctionService).should().update(eq(7L), eq(1L), request.capture());
+		assertThat(request.getValue().startPrice()).isEqualTo(20_000L);
+		assertThat(request.getValue().title()).isNull();
+		assertThat(request.getValue().buyNowPrice()).isNull();
+		assertThat(request.getValue().imageUrls()).isNull();
+	}
+
+	@Test
+	void 수정은_로그인하지_않으면_401을_돌려준다() throws Exception {
+		mockMvc.perform(patch("/api/auctions/1")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"title\": \"맥북 프로\"}"))
+			.andExpect(status().isUnauthorized());
+		then(auctionService).should(never()).update(any(), any(), any());
+	}
+
+	@ParameterizedTest
+	@MethodSource("updateErrorCodes")
+	void 수정에_실패하면_명세서의_에러코드로_응답한다(ErrorCode errorCode) throws Exception {
+		given(auctionService.update(any(), any(), any())).willThrow(new BusinessException(errorCode));
+
+		mockMvc.perform(patch("/api/auctions/1")
+				.with(loginUser(7L))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"title\": \"맥북 프로\"}"))
+			.andExpect(status().is(errorCode.status().value()))
+			.andExpect(jsonPath("$.success").value(false))
+			.andExpect(jsonPath("$.error.code").value(errorCode.code()));
+	}
+
+	static Stream<ErrorCode> updateErrorCodes() {
+		return Stream.of(
+			AuctionErrorCode.AUCTION_NOT_FOUND,        // 404
+			AuctionErrorCode.AUCTION_NOT_OWNER,        // 403
+			AuctionErrorCode.AUCTION_NOT_EDITABLE,     // 409, R-06
+			AuctionErrorCode.PRICE_UNIT_INVALID,       // 400, R-08
+			AuctionErrorCode.BUY_NOW_PRICE_INVALID,    // 400, R-03
+			AuctionErrorCode.IMAGE_COUNT_INVALID,      // 400, R-09
+			CategoryErrorCode.CATEGORY_NOT_FOUND);     // 404
+	}
+
+	@ParameterizedTest
+	@MethodSource("invalidUpdateBodies")
+	void 수정_요청값이_잘못되면_400과_필드별_오류를_돌려준다(String body, String field) throws Exception {
+		mockMvc.perform(patch("/api/auctions/1")
+				.with(loginUser(7L))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+			.andExpect(jsonPath("$.error.fieldErrors[?(@.field == '" + field + "')]").exists());
+		then(auctionService).should(never()).update(any(), any(), any());
+	}
+
+	static Stream<Arguments> invalidUpdateBodies() {
+		String elevenImages = String.join(",", java.util.Collections.nCopies(11, "\"https://example.com/a.jpg\""));
+		return Stream.of(
+			Arguments.of("{\"title\": \"   \"}", "title"),
+			Arguments.of("{\"title\": \"" + "a".repeat(101) + "\"}", "title"),
+			Arguments.of("{\"description\": \"\"}", "description"),
+			Arguments.of("{\"startPrice\": 0}", "startPrice"),
+			Arguments.of("{\"buyNowPrice\": -1000}", "buyNowPrice"),
+			Arguments.of("{\"imageUrls\": []}", "imageUrls"),
+			Arguments.of("{\"imageUrls\": [" + elevenImages + "]}", "imageUrls"));
 	}
 
 	/** 토큰 발급 없이 테스트하려고, JWT 필터가 넣어줄 LoginUser를 직접 SecurityContext에 넣습니다. */

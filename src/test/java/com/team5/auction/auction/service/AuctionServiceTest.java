@@ -21,12 +21,21 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.auction.domain.AuctionImage;
+import com.team5.auction.auction.domain.AuctionStatus;
 import com.team5.auction.auction.dto.AuctionCreateRequest;
+import com.team5.auction.auction.dto.AuctionListResponse;
+import com.team5.auction.auction.dto.AuctionResponse;
+import com.team5.auction.auction.dto.AuctionUpdateRequest;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.repository.AuctionRepository;
+import com.team5.auction.bid.service.BidUnitPolicy;
 import com.team5.auction.category.domain.Category;
 import com.team5.auction.category.exception.CategoryErrorCode;
 import com.team5.auction.category.repository.CategoryRepository;
@@ -55,6 +64,8 @@ class AuctionServiceTest {
 	private User seller;
 	@Mock
 	private Category category;
+	@Mock
+	private BidUnitPolicy bidUnitPolicy;
 
 	private AuctionService auctionService;
 
@@ -62,7 +73,7 @@ class AuctionServiceTest {
 	void setUp() {
 		Clock fixedClock = Clock.fixed(ZonedDateTime.of(NOW, ZONE).toInstant(), ZONE);
 		auctionService = new AuctionService(fixedClock, policy(true, 30, 60),
-			auctionRepository, userRepository, categoryRepository);
+			auctionRepository, userRepository, categoryRepository, bidUnitPolicy);
 	}
 
 	@Test
@@ -98,7 +109,7 @@ class AuctionServiceTest {
 		Auction before = auctionService.create(1L, request(7, List.of("https://example.com/a.jpg")));
 
 		AuctionService changedPolicyService = new AuctionService(Clock.system(ZONE), policy(false, 10, 5),
-			auctionRepository, userRepository, categoryRepository);
+			auctionRepository, userRepository, categoryRepository, bidUnitPolicy);
 		Auction after = changedPolicyService.create(1L, request(7, List.of("https://example.com/a.jpg")));
 
 		assertThat(before.isExtendEnabled()).isTrue();
@@ -218,6 +229,295 @@ class AuctionServiceTest {
 		Auction saved = auctionService.create(1L, request(7, Collections.nCopies(10, "https://example.com/a.jpg")));
 
 		assertThat(saved.getImages()).hasSize(10);
+	}
+
+	// ===== 내 판매 목록 =====
+
+	@Test
+	void 내_판매_목록은_회원을_찾아_저장소의_조회_결과를_그대로_돌려준다() {
+		PageRequest pageable = PageRequest.of(0, 20);
+		Page<AuctionListResponse> expected = new PageImpl<>(List.of(), pageable, 0);
+		given(userRepository.findById(1L)).willReturn(Optional.of(seller));
+		given(auctionRepository.findUserAuctionList(seller, AuctionStatus.ACTIVE, pageable)).willReturn(expected);
+
+		Page<AuctionListResponse> result = auctionService.getUserAuctions(1L, AuctionStatus.ACTIVE, pageable);
+
+		assertThat(result).isSameAs(expected);
+	}
+
+	@Test
+	void 내_판매_목록_조회시_회원이_없으면_USER_NOT_FOUND이고_목록을_조회하지_않는다() {
+		given(userRepository.findById(1L)).willReturn(Optional.empty());
+
+		assertErrorCode(() -> auctionService.getUserAuctions(1L, null, PageRequest.of(0, 20)),
+			UserErrorCode.USER_NOT_FOUND);
+		then(auctionRepository).should(never()).findUserAuctionList(any(), any(), any());
+	}
+
+	// ---- 경매 상세 조회 ----
+
+	@Test
+	void 상세_조회하면_경매_정보를_응답으로_돌려준다() {
+		Auction auction = savedAuction();
+		given(auctionRepository.findById(100L)).willReturn(Optional.of(auction));
+		given(bidUnitPolicy.unitFor(10_000L)).willReturn(1_000L);
+
+		AuctionResponse response = auctionService.getAuctionDetail(100L, null);
+
+		assertThat(response.id()).isEqualTo(100L);
+		assertThat(response.title()).isEqualTo("맥북 프로");
+		assertThat(response.description()).isEqualTo("거의 새것");
+		assertThat(response.category()).isEqualTo(new AuctionResponse.CategoryInfo(10L, "전자기기"));
+		assertThat(response.sellerNickname()).isEqualTo("판매자");
+		assertThat(response.imageUrls()).containsExactly("https://example.com/a.jpg", "https://example.com/b.jpg");
+		assertThat(response.startPrice()).isEqualTo(10_000L);
+		assertThat(response.currentPrice()).isEqualTo(10_000L);
+		assertThat(response.buyNowPrice()).isEqualTo(50_000L);
+		assertThat(response.bidCount()).isZero();
+		assertThat(response.status()).isEqualTo(AuctionStatus.ACTIVE);
+		assertThat(response.startAt()).isEqualTo(NOW);
+		assertThat(response.endAt()).isEqualTo(NOW.plusDays(7));
+		assertThat(response.extendCount()).isZero();
+	}
+
+	@Test
+	void 상세_조회할_경매가_없으면_AUCTION_NOT_FOUND() {
+		given(auctionRepository.findById(100L)).willReturn(Optional.empty());
+
+		assertErrorCode(() -> auctionService.getAuctionDetail(100L, 1L), AuctionErrorCode.AUCTION_NOT_FOUND);
+	}
+
+	@Test
+	void 판매자_본인이_조회하면_mine이_true다() {
+		Auction auction = savedAuction();
+		given(seller.getId()).willReturn(1L);
+		given(auctionRepository.findById(100L)).willReturn(Optional.of(auction));
+		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
+
+		assertThat(auctionService.getAuctionDetail(100L, 1L).mine()).isTrue();
+	}
+
+	@Test
+	void 다른_회원이_조회하면_mine이_false다() {
+		Auction auction = savedAuction();
+		given(seller.getId()).willReturn(1L);
+		given(auctionRepository.findById(100L)).willReturn(Optional.of(auction));
+		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
+
+		assertThat(auctionService.getAuctionDetail(100L, 2L).mine()).isFalse();
+	}
+
+	@Test
+	void 비로그인으로_조회하면_mine이_false다() {
+		Auction auction = savedAuction();
+		given(auctionRepository.findById(100L)).willReturn(Optional.of(auction));
+		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
+
+		assertThat(auctionService.getAuctionDetail(100L, null).mine()).isFalse();
+	}
+
+	@Test
+	void 입찰이_없으면_최소_입찰가는_시작가다() {
+		Auction auction = savedAuction();
+		given(auctionRepository.findById(100L)).willReturn(Optional.of(auction));
+		given(bidUnitPolicy.unitFor(10_000L)).willReturn(1_000L);
+
+		assertThat(auctionService.getAuctionDetail(100L, null).minimumNextBid()).isEqualTo(10_000L);
+	}
+
+	@Test
+	void 입찰이_있으면_최소_입찰가는_현재가에_입찰단위를_더한_값이다() {
+		Auction auction = savedAuction();
+		auction.applyBid(mock(User.class), 20_000L, NOW.plusHours(1));
+		given(auctionRepository.findById(100L)).willReturn(Optional.of(auction));
+		given(bidUnitPolicy.unitFor(20_000L)).willReturn(1_000L);
+
+		AuctionResponse response = auctionService.getAuctionDetail(100L, null);
+
+		assertThat(response.currentPrice()).isEqualTo(20_000L);
+		assertThat(response.bidCount()).isEqualTo(1);
+		assertThat(response.minimumNextBid()).isEqualTo(21_000L);
+	}
+
+	/** DB에 저장된 것처럼 id가 채워진 경매. 이미지 2장, 연장 꺼짐 */
+	private Auction savedAuction() {
+		given(seller.getNickname()).willReturn("판매자");
+		given(category.getId()).willReturn(10L);
+		given(category.getName()).willReturn("전자기기");
+		return buildAuction();
+	}
+
+	// ---- 경매 수정 (R-06) ----
+
+	@Test
+	void 보낸_필드만_수정하고_상세_응답을_돌려준다() {
+		Auction auction = editableAuctionOf(1L);
+		givenResponseStubs();
+		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
+
+		AuctionResponse response = auctionService.update(1L, 100L, updateRequest("아이패드", null, null, null));
+
+		assertThat(response.title()).isEqualTo("아이패드");
+		assertThat(response.description()).isEqualTo("거의 새것");
+		assertThat(response.startPrice()).isEqualTo(10_000L);
+		assertThat(response.buyNowPrice()).isEqualTo(50_000L);
+		assertThat(response.imageUrls()).containsExactly("https://example.com/a.jpg", "https://example.com/b.jpg");
+		assertThat(response.mine()).isTrue();
+		then(categoryRepository).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 시작가를_수정하면_현재가와_최소_입찰가도_바뀐다() {
+		Auction auction = editableAuctionOf(1L);
+		givenResponseStubs();
+		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
+
+		AuctionResponse response = auctionService.update(1L, 100L, updateRequest(null, 20_000L, null, null));
+
+		assertThat(response.startPrice()).isEqualTo(20_000L);
+		assertThat(response.currentPrice()).isEqualTo(20_000L);
+		assertThat(response.minimumNextBid()).isEqualTo(20_000L);   // 입찰 0건이라 시작가
+	}
+
+	@Test
+	void 카테고리와_이미지를_수정한다() {
+		Auction auction = editableAuctionOf(1L);
+		Category newCategory = mock(Category.class);
+		given(newCategory.getId()).willReturn(20L);
+		given(newCategory.getName()).willReturn("도서");
+		given(categoryRepository.findById(20L)).willReturn(Optional.of(newCategory));
+		given(seller.getNickname()).willReturn("판매자");
+		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
+		AuctionUpdateRequest request = new AuctionUpdateRequest(20L, null, null, null, null,
+			List.of("https://example.com/new.jpg"));
+
+		AuctionResponse response = auctionService.update(1L, 100L, request);
+
+		assertThat(response.category()).isEqualTo(new AuctionResponse.CategoryInfo(20L, "도서"));
+		assertThat(response.imageUrls()).containsExactly("https://example.com/new.jpg");
+	}
+
+	@Test
+	void 수정할_경매가_없으면_AUCTION_NOT_FOUND() {
+		given(auctionRepository.findForEditById(100L)).willReturn(Optional.empty());
+
+		assertErrorCode(() -> auctionService.update(1L, 100L, updateRequest("아이패드", null, null, null)),
+			AuctionErrorCode.AUCTION_NOT_FOUND);
+	}
+
+	@Test
+	void 판매자가_아니면_AUCTION_NOT_OWNER이고_수정하지_않는다() {
+		Auction auction = editableAuctionOf(1L);
+
+		assertErrorCode(() -> auctionService.update(2L, 100L, updateRequest("아이패드", null, null, null)),
+			AuctionErrorCode.AUCTION_NOT_OWNER);
+		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
+	}
+
+	@Test
+	void 입찰이_있으면_AUCTION_NOT_EDITABLE이고_수정하지_않는다() {
+		Auction auction = editableAuctionOf(1L);
+		auction.applyBid(mock(User.class), 20_000L, NOW.plusHours(1));
+
+		assertErrorCode(() -> auctionService.update(1L, 100L, updateRequest("아이패드", null, null, null)),
+			AuctionErrorCode.AUCTION_NOT_EDITABLE);
+		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
+	}
+
+	@Test
+	void 진행중이_아니면_AUCTION_NOT_EDITABLE() {
+		Auction auction = editableAuctionOf(1L);
+		auction.markBoughtNow();
+
+		assertErrorCode(() -> auctionService.update(1L, 100L, updateRequest("아이패드", null, null, null)),
+			AuctionErrorCode.AUCTION_NOT_EDITABLE);
+	}
+
+	@Test
+	void 시작가만_올려도_기존_즉시구매가_이상이면_BUY_NOW_PRICE_INVALID() {
+		Auction auction = editableAuctionOf(1L);   // 즉시구매가 50,000
+
+		assertErrorCode(() -> auctionService.update(1L, 100L, updateRequest(null, 50_000L, null, null)),
+			AuctionErrorCode.BUY_NOW_PRICE_INVALID);
+		assertThat(auction.getStartPrice()).isEqualTo(10_000L);
+	}
+
+	@Test
+	void 즉시구매가만_내려도_기존_시작가_이하면_BUY_NOW_PRICE_INVALID() {
+		editableAuctionOf(1L);   // 시작가 10,000
+
+		assertErrorCode(() -> auctionService.update(1L, 100L, updateRequest(null, null, 10_000L, null)),
+			AuctionErrorCode.BUY_NOW_PRICE_INVALID);
+	}
+
+	@ParameterizedTest
+	@ValueSource(longs = {900L, 10_050L})
+	void 수정한_가격이_100원_단위가_아니거나_1000원_미만이면_PRICE_UNIT_INVALID(long startPrice) {
+		editableAuctionOf(1L);
+
+		assertErrorCode(() -> auctionService.update(1L, 100L, updateRequest(null, startPrice, null, null)),
+			AuctionErrorCode.PRICE_UNIT_INVALID);
+	}
+
+	@Test
+	void 수정한_이미지가_10장을_넘으면_IMAGE_COUNT_INVALID() {
+		Auction auction = editableAuctionOf(1L);
+
+		assertErrorCode(() -> auctionService.update(1L, 100L,
+				updateRequest(null, null, null, Collections.nCopies(11, "https://example.com/a.jpg"))),
+			AuctionErrorCode.IMAGE_COUNT_INVALID);
+		assertThat(auction.getImages()).hasSize(2);
+	}
+
+	@Test
+	void 수정할_카테고리가_없으면_CATEGORY_NOT_FOUND() {
+		Auction auction = editableAuctionOf(1L);
+		given(categoryRepository.findById(99L)).willReturn(Optional.empty());
+
+		assertErrorCode(() -> auctionService.update(1L, 100L,
+				new AuctionUpdateRequest(99L, "아이패드", null, null, null, null)),
+			CategoryErrorCode.CATEGORY_NOT_FOUND);
+		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
+	}
+
+	/** sellerId가 판매자인, 수정 가능한 경매를 저장소에서 찾을 수 있게 한다 */
+	private Auction editableAuctionOf(Long sellerId) {
+		given(seller.getId()).willReturn(sellerId);
+		Auction auction = buildAuction();
+		given(auctionRepository.findForEditById(100L)).willReturn(Optional.of(auction));
+		return auction;
+	}
+
+	/** 응답(AuctionResponse.of)을 만들 때 읽는 판매자·카테고리 값 */
+	private void givenResponseStubs() {
+		given(seller.getNickname()).willReturn("판매자");
+		given(category.getId()).willReturn(10L);
+		given(category.getName()).willReturn("전자기기");
+	}
+
+	private AuctionUpdateRequest updateRequest(String title, Long startPrice, Long buyNowPrice, List<String> imageUrls) {
+		return new AuctionUpdateRequest(null, title, null, startPrice, buyNowPrice, imageUrls);
+	}
+
+	/** DB에 저장된 것처럼 id가 채워진 경매. 이미지 2장, 연장 꺼짐. 판매자·카테고리 스텁은 하지 않는다 */
+	private Auction buildAuction() {
+		Auction auction = Auction.builder()
+			.seller(seller)
+			.category(category)
+			.title("맥북 프로")
+			.description("거의 새것")
+			.startPrice(10_000L)
+			.buyNowPrice(50_000L)
+			.startAt(NOW)
+			.durationDays(7)
+			.extendEnabled(false)
+			.extendTriggerMinutes(30)
+			.extendMinutes(60)
+			.build();
+		auction.addImage("https://example.com/a.jpg", 0);
+		auction.addImage("https://example.com/b.jpg", 1);
+		ReflectionTestUtils.setField(auction, "id", 100L);
+		return auction;
 	}
 
 	private void assertErrorCode(ThrowingCallable call, ErrorCode expected) {

@@ -62,4 +62,20 @@ public interface TradeService {
 	 * 에러: TRADE_NOT_FOUND, TRADE_INVALID_STATUS(CONFIRMED, CANCELED)
 	 */
 	void cancelTradeById(Long userId, Long tradeId);
+
+	/**
+	 * 송장 기한이 지난 거래를 자동 취소하고 환불합니다. 스케줄러 전용. (R-56)
+	 */
+	void cancelShipTimeout(Long tradeId);
+
+	/**
+	 * autoConfirmAt이 지난 거래를 자동 구매확정합니다. 스케줄러 전용. (R-52)
+	 */
+	void autoConfirm(Long tradeId);
+
+	/**
+	 * 자동 구매확정 임박 알림을 구매자에게 한 번 보냅니다. 스케줄러 전용.
+	 * SHIPPED가 아니거나 이미 보냈으면 무시합니다.
+	 */
+	void notifyConfirmSoon(Long tradeId);
 }

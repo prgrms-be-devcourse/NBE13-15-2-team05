@@ -10,11 +10,11 @@ import com.team5.auction.trade.domain.*;
 import com.team5.auction.trade.dto.TradeDetailResponse;
 import com.team5.auction.trade.dto.TradeResponse;
 import com.team5.auction.trade.event.TradeCanceledEvent;
+import com.team5.auction.trade.event.TradeConfirmSoonEvent;
 import com.team5.auction.trade.event.TradeCreatedEvent;
 import com.team5.auction.trade.event.TradeShippedEvent;
 import com.team5.auction.trade.exception.TradeErrorCode;
 import com.team5.auction.trade.repository.TradeRepository;
-import com.team5.auction.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -30,8 +30,6 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
-// TODO(거래): 송장 기한(shipDeadlineAt) 초과 시 자동 취소, 환불 스케줄러 구현 (R-56)
-// TODO(거래): autoConfirmAt 경과 시 자동 구매확정 스케줄러 구현 (R-52)
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -137,6 +135,7 @@ public class TradeServiceImpl implements TradeService {
 	private void confirm(Trade trade) {
 		// SHIPPED → CONFIRMED
 		trade.confirm(LocalDateTime.now(clock));
+		tradeRepository.flush();
 
 		// 구매자 포인트 차감, 판매자 정산 (R-53)
 		pointService.confirmPurchase(trade.getId(), trade.getBuyer().getId(), trade.getPrice(),
@@ -152,10 +151,47 @@ public class TradeServiceImpl implements TradeService {
 		cancel(trade, CancelReason.ADMIN);
 	}
 
+	@Override
+	@Transactional
+	public void cancelShipTimeout(Long tradeId) {
+		Trade trade = findTrade(tradeId);
+		// 조회 후 송장이 등록돼 SHIPPED가 됐으면 취소하지 않음 (R-56)
+		if (trade.getStatus() != TradeStatus.PAID) {
+			throw new BusinessException(TradeErrorCode.TRADE_INVALID_STATUS);
+		}
+		// 송장 기한 초과 → 자동 취소·환불 (R-56)
+		cancel(trade, CancelReason.SHIP_TIMEOUT);
+	}
+
+	@Override
+	@Transactional
+	public void autoConfirm(Long tradeId) {
+		Trade trade = findTrade(tradeId);
+		// autoConfirmAt 경과 → 자동 구매확정 (R-52)
+		confirm(trade);
+	}
+
+	@Override
+	@Transactional
+	public void notifyConfirmSoon(Long tradeId) {
+		Trade trade = findTrade(tradeId);
+
+		// 배송 중이 아니거나 이미 알림 보냈으면 스킵 (중복 방지)
+		if (trade.getStatus() != TradeStatus.SHIPPED || trade.isConfirmSoonNotified()) {
+			return;
+		}
+
+		// 알림 발송 표시 후 구매자에게 자동 확정 임박 알림
+		trade.markConfirmSoonNotified();
+		applicationEventPublisher.publishEvent(new TradeConfirmSoonEvent(trade.getId(), trade.getAuction().getTitle(),
+				trade.getBuyer().getId(), trade.getAutoConfirmAt()));
+	}
+
 	/** 거래 취소 공통 처리. 운영자 취소와 송장 기한 스케줄러가 같이 씁니다. (R-55, R-56) */
 	private void cancel(Trade trade, CancelReason reason) {
 		// PAID·SHIPPED → CANCELED
 		trade.cancel(reason, LocalDateTime.now(clock));
+		tradeRepository.flush();
 
 		// 구매자에게 거래 금액 전액 환불
 		pointService.refund(trade.getId(), trade.getBuyer().getId(), trade.getPrice());
