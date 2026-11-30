@@ -75,7 +75,6 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 			@Param("user") User user,
 			@Param("status") AuctionStatus status,
 			Pageable pageable);
-
 	/**
 	 * 수정·취소용 조회. 커밋할 때 version을 무조건 올린다.
 	 * 이미지(mappedBy 컬렉션)만 바꾸면 Auction 행이 바뀌지 않아 version이 그대로라서,

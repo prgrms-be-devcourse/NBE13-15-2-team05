@@ -432,6 +432,41 @@ class AuctionControllerTest {
 			Arguments.of("{\"imageUrls\": [" + elevenImages + "]}", "imageUrls"));
 	}
 
+	// ===== 경매 취소 POST /api/auctions/{auctionId}/cancel =====
+
+	@Test
+	void 경매를_취소하면_200과_빈_성공_응답을_돌려준다() throws Exception {
+		mockMvc.perform(post("/api/auctions/1/cancel").with(loginUser(7L)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.success").value(true));
+		then(auctionService).should().cancel(7L, 1L);
+	}
+
+	@Test
+	void 취소는_로그인하지_않으면_401을_돌려준다() throws Exception {
+		mockMvc.perform(post("/api/auctions/1/cancel"))
+			.andExpect(status().isUnauthorized());
+		then(auctionService).should(never()).cancel(any(), any());
+	}
+
+	@ParameterizedTest
+	@MethodSource("cancelErrorCodes")
+	void 취소에_실패하면_명세서의_에러코드로_응답한다(ErrorCode errorCode) throws Exception {
+		willThrow(new BusinessException(errorCode)).given(auctionService).cancel(any(), any());
+
+		mockMvc.perform(post("/api/auctions/1/cancel").with(loginUser(7L)))
+			.andExpect(status().is(errorCode.status().value()))
+			.andExpect(jsonPath("$.success").value(false))
+			.andExpect(jsonPath("$.error.code").value(errorCode.code()));
+	}
+
+	static Stream<ErrorCode> cancelErrorCodes() {
+		return Stream.of(
+			AuctionErrorCode.AUCTION_NOT_FOUND,        // 404
+			AuctionErrorCode.AUCTION_NOT_OWNER,        // 403
+			AuctionErrorCode.AUCTION_NOT_EDITABLE);    // 409, R-06
+	}
+
 	/** 토큰 발급 없이 테스트하려고, JWT 필터가 넣어줄 LoginUser를 직접 SecurityContext에 넣습니다. */
 	private RequestPostProcessor loginUser(Long userId) {
 		LoginUser loginUser = new LoginUser(userId, Role.USER);
