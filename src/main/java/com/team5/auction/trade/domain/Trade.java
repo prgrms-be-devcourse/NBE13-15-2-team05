@@ -160,4 +160,9 @@ public class Trade extends BaseEntity {
 		this.cancelReason = reason;
 		this.canceledAt = now;
 	}
+
+	/** 자동 확정 임박 알림 발송 표시. 중복 알림 방지용 */
+	public void markConfirmSoonNotified() {
+		this.confirmSoonNotified = true;
+	}
 }

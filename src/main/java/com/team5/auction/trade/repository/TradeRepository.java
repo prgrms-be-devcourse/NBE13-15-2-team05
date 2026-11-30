@@ -8,6 +8,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import com.team5.auction.trade.domain.Trade;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 public interface TradeRepository extends JpaRepository<Trade, Long> {
 
     @EntityGraph(attributePaths = "auction")
@@ -22,5 +25,9 @@ public interface TradeRepository extends JpaRepository<Trade, Long> {
     @EntityGraph(attributePaths = "auction")
     Page<Trade> findBySellerIdAndStatus(Long sellerId, TradeStatus status, Pageable pageable);
 
+    List<Trade> findByStatusAndShipDeadlineAtBefore(TradeStatus status, LocalDateTime now);
 
+    List<Trade> findByStatusAndAutoConfirmAtBefore(TradeStatus status, LocalDateTime now);
+
+    List<Trade> findByStatusAndAutoConfirmAtBeforeAndConfirmSoonNotifiedFalse(TradeStatus status, LocalDateTime now);
 }
