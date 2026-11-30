@@ -1,5 +1,7 @@
 package com.team5.auction.auction.repository;
 
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import com.team5.auction.user.domain.User;
@@ -83,4 +85,10 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
 	@Query("select a from Auction a where a.id = :id")
 	Optional<Auction> findForEditById(@Param("id") Long id);
+
+	/** 종료 대상 경매 id. 입찰은 now < endAt일 때만 받으므로(isOpenAt) endAt <= now면 마감된 것이다 (R-41) */
+	@Query("select a.id from Auction a where a.status = :status and a.endAt <= :now order by a.endAt")
+	List<Long> findIdsByStatusAndEndAtNotAfter(
+			@Param("status") AuctionStatus status,
+			@Param("now") LocalDateTime now);
 }

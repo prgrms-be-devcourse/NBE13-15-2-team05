@@ -7,7 +7,9 @@ import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.Test;
 
+import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.category.domain.Category;
+import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.user.domain.User;
 
 /** Auction 생성(builder)과 이미지 추가를 확인합니다. DB 없이 돕니다. */
@@ -147,6 +149,36 @@ class AuctionTest {
 				tuple("https://example.com/c.jpg", 1));
 	}
 
+	// ---- 종료 (R-41) ----
+
+	@Test
+	void 입찰이_있는_경매를_종료하면_SOLD가_된다() {
+		Auction auction = createAuction(7);
+		auction.applyBid(mock(User.class), 20_000L, START_AT.plusHours(1));
+
+		auction.close();
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.SOLD);
+	}
+
+	@Test
+	void 입찰이_없는_경매를_종료하면_FAILED가_된다() {
+		Auction auction = createAuction(7);
+
+		auction.close();
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.FAILED);
+	}
+
+	@Test
+	void 진행중이_아닌_경매를_종료하면_예외가_나고_상태는_그대로다() {
+		Auction auction = createAuction(7);
+		auction.cancel();
+
+		assertThatThrownBy(auction::close).isInstanceOf(IllegalStateException.class);
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.CANCELED);
+	}
+
 	// ---- 취소 ----
 
 	@Test
@@ -169,11 +201,14 @@ class AuctionTest {
 	}
 
 	@Test
-	void 진행중이_아닌_경매를_취소하면_예외가_나고_상태는_그대로다() {
+	void 진행중이_아닌_경매를_취소하면_AUCTION_NOT_EDITABLE이고_상태는_그대로다() {
 		Auction auction = createAuction(7);
 		auction.markBoughtNow();
 
-		assertThatThrownBy(auction::cancel).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(auction::cancel)
+			.isInstanceOf(BusinessException.class)
+			.extracting(e -> ((BusinessException) e).getErrorCode())
+			.isEqualTo(AuctionErrorCode.AUCTION_NOT_EDITABLE);
 		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.BOUGHT_NOW);
 	}
 
