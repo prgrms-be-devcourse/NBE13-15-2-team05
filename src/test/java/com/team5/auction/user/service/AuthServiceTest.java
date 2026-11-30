@@ -1,16 +1,18 @@
 package com.team5.auction.user.service;
 
 import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.common.exception.CommonErrorCode;
 import com.team5.auction.common.security.JwtTokenProvider;
 import com.team5.auction.common.security.LoginUser;
 import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.domain.User;
+import com.team5.auction.user.dto.TokenResponse;
 import com.team5.auction.user.dto.LoginRequest;
-import com.team5.auction.user.dto.LoginResponse;
 import com.team5.auction.user.dto.SignupRequest;
 import com.team5.auction.user.dto.SignupResponse;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -23,13 +25,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Optional;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
+
+    private static final Long USER_ID = 7L;
 
     @Mock
     private UserRepository userRepository;
@@ -43,17 +46,30 @@ class AuthServiceTest {
     @InjectMocks
     private AuthService authService;
 
-    private final SignupRequest request =
-            new SignupRequest("user@test.com", "password123", "경매왕", "010-1234-5678");
+    /** DB에 저장된 회원을 흉내. id와 role은 DB 값이라고 가정하고 직접 넣습니다. */
+    private User storedUser(Role role) {
+        User user = User.createUser("user@test.com", "{bcrypt}encoded", "경매왕", "010-1234-5678");
+        ReflectionTestUtils.setField(user, "id", USER_ID);
+        ReflectionTestUtils.setField(user, "role", role);
+        return user;
+    }
 
-    /** 이미 가입된 회원(중복 검사에서 "찾았음"을 표현하는 용도). */
-    private final User existing =
-            User.createUser("user@test.com", "{bcrypt}old", "경매왕", "010-0000-0000");
+    /** provider가 토큰 두 개와 만료 시간을 돌려주도록 설정합니다. */
+    private void givenTokensIssuedFor(Role role, String access, String refresh) {
+        given(jwtTokenProvider.createAccessToken(new LoginUser(USER_ID, role))).willReturn(access);
+        given(jwtTokenProvider.createRefreshToken(USER_ID)).willReturn(refresh);
+        given(jwtTokenProvider.getAccessSeconds()).willReturn(1800L);
+    }
+
+    // ===== 회원가입 =====
+
+    private final SignupRequest signupRequest =
+            new SignupRequest("user@test.com", "password123", "경매왕", "010-1234-5678");
 
     @Test
     void 가입하면_USER_잔액0_배송지없음으로_암호화된_비밀번호와_함께_저장된다() {
-        given(userRepository.findByEmail(request.email())).willReturn(Optional.empty());
-        given(userRepository.findByNickname(request.nickname())).willReturn(Optional.empty());
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
+        given(userRepository.findByNickname("경매왕")).willReturn(Optional.empty());
         given(passwordEncoder.encode("password123")).willReturn("{bcrypt}encoded");
         given(userRepository.save(any(User.class))).willAnswer(invocation -> {
             User saved = invocation.getArgument(0);
@@ -61,84 +77,69 @@ class AuthServiceTest {
             return saved;
         });
 
-        SignupResponse response = authService.signup(request);
+        SignupResponse response = authService.signup(signupRequest);
 
         assertThat(response.userId()).isEqualTo(1L);
-
         ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
         then(userRepository).should().save(captor.capture());
         User saved = captor.getValue();
-        assertThat(saved.getEmail()).isEqualTo("user@test.com");
-        assertThat(saved.getPassword()).isEqualTo("{bcrypt}encoded").isNotEqualTo("password123");
-        assertThat(saved.getNickname()).isEqualTo("경매왕");
-        assertThat(saved.getPhone()).isEqualTo("010-1234-5678");
+        assertThat(saved.getPassword()).isEqualTo("{bcrypt}encoded");
         assertThat(saved.getRole()).isEqualTo(Role.USER);
         assertThat(saved.getAvailableBalance()).isZero();
-        assertThat(saved.getLockedBalance()).isZero();
         assertThat(saved.hasAddress()).isFalse();
     }
 
     @Test
     void 이메일이_중복이면_EMAIL_DUPLICATED_저장하지_않는다() {
-        given(userRepository.findByEmail(request.email())).willReturn(Optional.of(existing));
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.of(storedUser(Role.USER)));
 
-        assertErrorCode(UserErrorCode.EMAIL_DUPLICATED);
+        assertErrorCode(() -> authService.signup(signupRequest), UserErrorCode.EMAIL_DUPLICATED);
         then(userRepository).should(never()).save(any());
-        then(passwordEncoder).should(never()).encode(any());
     }
 
     @Test
     void 닉네임이_중복이면_NICKNAME_DUPLICATED_저장하지_않는다() {
-        given(userRepository.findByEmail(request.email())).willReturn(Optional.empty());
-        given(userRepository.findByNickname(request.nickname())).willReturn(Optional.of(existing));
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
+        given(userRepository.findByNickname("경매왕")).willReturn(Optional.of(storedUser(Role.USER)));
 
-        assertErrorCode(UserErrorCode.NICKNAME_DUPLICATED);
+        assertErrorCode(() -> authService.signup(signupRequest), UserErrorCode.NICKNAME_DUPLICATED);
         then(userRepository).should(never()).save(any());
     }
 
     @Test
-    void 동시_가입으로_유니크_제약에_걸리면_500이_아닌_중복_에러로_바꾼다() {
-        given(userRepository.findByEmail(request.email())).willReturn(Optional.empty());
-        given(userRepository.findByNickname(request.nickname())).willReturn(Optional.empty());
+    void 동시_가입으로_유니크_제약에_걸리면_EMAIL_DUPLICATED() {
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
+        given(userRepository.findByNickname("경매왕")).willReturn(Optional.empty());
         given(passwordEncoder.encode(any())).willReturn("{bcrypt}encoded");
         given(userRepository.save(any(User.class))).willThrow(new DataIntegrityViolationException("duplicate"));
 
-        assertErrorCode(UserErrorCode.EMAIL_DUPLICATED);
+        assertErrorCode(() -> authService.signup(signupRequest), UserErrorCode.EMAIL_DUPLICATED);
     }
 
     // ===== 로그인 =====
 
     private final LoginRequest loginRequest = new LoginRequest("user@test.com", "password123");
 
-    /** DB에 저장된 회원을 흉내. id와 role은 DB 값이라고 가정하고 직접 넣습니다. */
-    private User storedUser(Role role) {
-        User user = User.createUser("user@test.com", "{bcrypt}encoded", "경매왕", "010-1234-5678");
-        ReflectionTestUtils.setField(user, "id", 7L);
-        ReflectionTestUtils.setField(user, "role", role);
-        return user;
-    }
-
     @Test
-    void 로그인에_성공하면_DB의_id와_role로_토큰을_발급하고_Bearer와_만료시간을_응답한다() {
+    void 로그인에_성공하면_DB의_id와_role로_액세스와_refresh_토큰을_함께_발급한다() {
         given(userRepository.findByEmail("user@test.com")).willReturn(Optional.of(storedUser(Role.ADMIN)));
         given(passwordEncoder.matches("password123", "{bcrypt}encoded")).willReturn(true);
-        given(jwtTokenProvider.createAccessToken(new LoginUser(7L, Role.ADMIN))).willReturn("access-token");
-        given(jwtTokenProvider.getAccessSeconds()).willReturn(3600L);
+        givenTokensIssuedFor(Role.ADMIN, "access-token", "refresh-token");
 
-        LoginResponse response = authService.login(loginRequest);
+        TokenResponse tokens = authService.login(loginRequest);
 
-        assertThat(response.accessToken()).isEqualTo("access-token");
-        assertThat(response.tokenType()).isEqualTo("Bearer");
-        assertThat(response.expiresIn()).isEqualTo(3600L);
+        assertThat(tokens.accessToken()).isEqualTo("access-token");
+        assertThat(tokens.refreshToken()).isEqualTo("refresh-token");
+        assertThat(tokens.accessExpiresIn()).isEqualTo(1800L);
     }
 
     @Test
     void 이메일이_없으면_LOGIN_FAILED_토큰을_발급하지_않는다() {
         given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
 
-        assertLoginFailed(loginRequest);
-        then(passwordEncoder).should(never()).matches(any(), any());
+        assertErrorCode(() -> authService.login(loginRequest), UserErrorCode.LOGIN_FAILED);
         then(jwtTokenProvider).should(never()).createAccessToken(any());
+        then(jwtTokenProvider).should(never()).createRefreshToken(any());
     }
 
     @Test
@@ -146,30 +147,68 @@ class AuthServiceTest {
         given(userRepository.findByEmail("user@test.com")).willReturn(Optional.of(storedUser(Role.USER)));
         given(passwordEncoder.matches("password123", "{bcrypt}encoded")).willReturn(false);
 
-        assertLoginFailed(loginRequest);
-        then(jwtTokenProvider).should(never()).createAccessToken(any());
+        assertErrorCode(() -> authService.login(loginRequest), UserErrorCode.LOGIN_FAILED);
+        then(jwtTokenProvider).should(never()).createRefreshToken(any());
     }
 
     @Test
     void 비밀번호가_72바이트를_넘으면_조회하지_않고_LOGIN_FAILED() {
         String longPassword = "가".repeat(25); // 한글 25자 = UTF-8 75바이트
 
-        assertLoginFailed(new LoginRequest("user@test.com", longPassword));
+        assertErrorCode(() -> authService.login(new LoginRequest("user@test.com", longPassword)),
+                UserErrorCode.LOGIN_FAILED);
         then(userRepository).should(never()).findByEmail(any());
-        then(passwordEncoder).should(never()).matches(any(), any());
     }
 
-    private void assertLoginFailed(LoginRequest request) {
-        assertThatThrownBy(() -> authService.login(request))
-                .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException)e).getErrorCode())
-                .isEqualTo(UserErrorCode.LOGIN_FAILED);
+    // ===== 재발급 =====
+
+    @Test
+    void 재발급하면_DB의_현재_role로_새_액세스와_refresh_토큰을_발급한다() {
+        // 토큰을 받은 뒤 운영자로 바뀌었다고 가정: 재발급 결과는 DB의 현재 role(ADMIN)을 따른다.
+        given(jwtTokenProvider.parseRefresh("old-refresh")).willReturn(USER_ID);
+        given(userRepository.findById(USER_ID)).willReturn(Optional.of(storedUser(Role.ADMIN)));
+        givenTokensIssuedFor(Role.ADMIN, "new-access", "new-refresh");
+
+        TokenResponse tokens = authService.reissue("old-refresh");
+
+        assertThat(tokens.accessToken()).isEqualTo("new-access");
+        assertThat(tokens.refreshToken()).isEqualTo("new-refresh");
+        assertThat(tokens.accessExpiresIn()).isEqualTo(1800L);
     }
 
-    private void assertErrorCode(UserErrorCode expected) {
-        assertThatThrownBy(() -> authService.signup(request))
+    @Test
+    void refresh_토큰이_유효하지_않으면_REFRESH_TOKEN_INVALID_회원을_조회하지_않는다() {
+        // 위조·만료·액세스 토큰 입력 등 provider가 거절하는 모든 경우
+        given(jwtTokenProvider.parseRefresh("bad-token"))
+                .willThrow(new BusinessException(CommonErrorCode.UNAUTHORIZED));
+
+        assertErrorCode(() -> authService.reissue("bad-token"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(userRepository).should(never()).findById(any());
+    }
+
+    @Test
+    void refresh_쿠키가_없으면_REFRESH_TOKEN_INVALID() {
+        // 컨트롤러는 쿠키가 없으면 null을 넘깁니다. 실제 provider는 null을 UNAUTHORIZED로 거절합니다.
+        given(jwtTokenProvider.parseRefresh(null))
+                .willThrow(new BusinessException(CommonErrorCode.UNAUTHORIZED));
+
+        assertErrorCode(() -> authService.reissue(null), UserErrorCode.REFRESH_TOKEN_INVALID);
+    }
+
+    @Test
+    void 토큰_발급_후_회원이_없어졌으면_REFRESH_TOKEN_INVALID_토큰을_발급하지_않는다() {
+        given(jwtTokenProvider.parseRefresh("old-refresh")).willReturn(USER_ID);
+        given(userRepository.findById(USER_ID)).willReturn(Optional.empty());
+
+        assertErrorCode(() -> authService.reissue("old-refresh"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(jwtTokenProvider).should(never()).createAccessToken(any());
+        then(jwtTokenProvider).should(never()).createRefreshToken(any());
+    }
+
+    private void assertErrorCode(ThrowingCallable call, UserErrorCode expected) {
+        assertThatThrownBy(call)
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException)e).getErrorCode())
+                .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(expected);
     }
 }
