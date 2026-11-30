@@ -189,8 +189,10 @@
 | --- | --- | --- | --- | --- | --- |
 | GET | `/api/notifications` | USER | `page`, `size` | Page `{ id, type, message, refType, refId, read, createdAt }` | |
 | PATCH | `/api/notifications/{id}/read` | USER | | 200 | `NOTIFICATION_NOT_FOUND` (남의 알림도) |
+| GET | `/api/notifications/stream` | USER | | SSE 연결 직후 `connected`, 이후 내 알림이 저장될 때마다 `notification` 이벤트 (목록의 한 줄과 같은 형식) (심화) | |
 
 **함께 할 일**: `NotificationEventListener`에서 이벤트 7종을 받아 저장(계약서 6장 표). 문구는 여기서 만듭니다. 6~7일차.
+- 실시간 알림(심화): 알림 저장이 커밋된 뒤에만 구독 중인 연결로 보냅니다. 연결이 없던 동안의 알림은 목록에서 봅니다. 로그인이 필요해서 `Authorization` 헤더를 넣을 수 있는 fetch 기반 SSE 클라이언트를 씁니다(브라우저 기본 `EventSource`는 헤더를 넣지 못함).
 
 ---
 
