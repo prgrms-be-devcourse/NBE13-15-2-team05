@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.trade.domain.Trade;
@@ -49,6 +50,18 @@ class TradeSchedulerTest {
 	class cancelShipTimeoutTrades {
 
 		@Test
+		void 동시_수정_충돌이_나도_다음_거래를_계속_처리한다() {
+			List<Trade> trades = List.of(trade(1L), trade(2L));
+			given(tradeRepository.findByStatusAndShipDeadlineAtBefore(TradeStatus.PAID, NOW)).willReturn(trades);
+			willThrow(new OptimisticLockingFailureException("version 충돌"))
+				.given(tradeService).cancelShipTimeout(1L);
+
+			scheduler.cancelShipTimeoutTrades();
+
+			then(tradeService).should().cancelShipTimeout(2L);
+		}
+
+		@Test
 		void 기한_지난_PAID_거래를_취소하고_한건_실패해도_계속한다() {
 			// given: 1번은 그사이 송장이 등록돼 실패
 			List<Trade> trades = List.of(trade(1L), trade(2L));
@@ -77,6 +90,17 @@ class TradeSchedulerTest {
 
 	@Nested
 	class confirmAutoConfirmTrades {
+
+		@Test
+		void 동시_수정_충돌이_나도_다음_거래를_계속_처리한다() {
+			List<Trade> trades = List.of(trade(1L), trade(2L));
+			given(tradeRepository.findByStatusAndAutoConfirmAtBefore(TradeStatus.SHIPPED, NOW)).willReturn(trades);
+			willThrow(new OptimisticLockingFailureException("version 충돌")).given(tradeService).autoConfirm(1L);
+
+			scheduler.confirmAutoConfirmTrades();
+
+			then(tradeService).should().autoConfirm(2L);
+		}
 
 		@Test
 		void autoConfirmAt_지난_SHIPPED_거래를_확정하고_한건_실패해도_계속한다() {

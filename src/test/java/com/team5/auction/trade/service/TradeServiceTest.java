@@ -16,9 +16,11 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -377,6 +379,19 @@ class TradeServiceTest {
 	class confirmTrade {
 
 		@Test
+		void 상태를_DB에_반영한_뒤에_포인트를_정산한다() {
+			Trade trade = participantTrade();
+			ReflectionTestUtils.setField(trade, "status", TradeStatus.SHIPPED);
+
+			tradeService.confirmTrade(1L, 100L);
+
+			// flush에서 동시 수정 충돌을 먼저 잡아야 포인트가 잘못 움직이지 않음
+			InOrder inOrder = inOrder(tradeRepository, pointService);
+			inOrder.verify(tradeRepository).flush();
+			inOrder.verify(pointService).confirmPurchase(100L, 1L, 50_000L, 2L, 47_500L);
+		}
+
+		@Test
 		void 구매자가_확정하면_CONFIRMED로_바뀌고_포인트를_정산한다() {
 			// given
 			Trade trade = participantTrade();
@@ -433,6 +448,17 @@ class TradeServiceTest {
 
 	@Nested
 	class cancelTradeById {
+
+		@Test
+		void 상태를_DB에_반영한_뒤에_환불한다() {
+			participantTrade();
+
+			tradeService.cancelTradeById(99L, 100L);
+
+			InOrder inOrder = inOrder(tradeRepository, pointService);
+			inOrder.verify(tradeRepository).flush();
+			inOrder.verify(pointService).refund(100L, 1L, 50_000L);
+		}
 
 		@Test
 		void PAID면_취소하고_전액_환불하고_이벤트를_발행한다() {
@@ -507,6 +533,18 @@ class TradeServiceTest {
 	class cancelShipTimeout {
 
 		@Test
+		void 동시_수정_충돌이면_환불하지_않고_예외를_던진다() {
+			participantTrade();
+			willThrow(new OptimisticLockingFailureException("version 충돌")).given(tradeRepository).flush();
+
+			assertThatThrownBy(() -> tradeService.cancelShipTimeout(100L))
+				.isInstanceOf(OptimisticLockingFailureException.class);
+
+			then(pointService).shouldHaveNoInteractions();
+			then(eventPublisher).shouldHaveNoInteractions();
+		}
+
+		@Test
 		void PAID면_SHIP_TIMEOUT으로_취소하고_환불만_한다() {
 			// given
 			Trade trade = participantTrade();
@@ -544,6 +582,18 @@ class TradeServiceTest {
 
 	@Nested
 	class autoConfirm {
+
+		@Test
+		void 동시_수정_충돌이면_정산하지_않고_예외를_던진다() {
+			Trade trade = participantTrade();
+			ReflectionTestUtils.setField(trade, "status", TradeStatus.SHIPPED);
+			willThrow(new OptimisticLockingFailureException("version 충돌")).given(tradeRepository).flush();
+
+			assertThatThrownBy(() -> tradeService.autoConfirm(100L))
+				.isInstanceOf(OptimisticLockingFailureException.class);
+
+			then(pointService).shouldHaveNoInteractions();
+		}
 
 		@Test
 		void SHIPPED면_CONFIRMED로_바꾸고_정산한다() {
