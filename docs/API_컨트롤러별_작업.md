@@ -55,19 +55,20 @@
 | Method | URI | 권한 | 요청 | 응답 | 에러 |
 | --- | --- | --- | --- | --- | --- |
 | POST | `/api/auth/signup` | 전체 | `email`, `password`, `nickname`, `phone` | 201 `{ userId }` | `EMAIL_DUPLICATED`, `NICKNAME_DUPLICATED` |
-| POST | `/api/auth/login` | 전체 | `email`, `password` | `{ accessToken, tokenType: "Bearer", expiresIn }` + 응답 헤더 `Refresh-Token` | `LOGIN_FAILED` |
-| POST | `/api/auth/reissue` | 전체 | 요청 헤더 `Refresh-Token` (바디 없음) | 로그인과 같음 (새 리프레시 토큰도 응답 헤더 `Refresh-Token`으로) | `REFRESH_TOKEN_INVALID` |
-| POST | `/api/auth/logout` | USER | 없음 (`Authorization` 헤더의 액세스 토큰으로 회원 확인) | 200 | |
+| POST | `/api/auth/login` | 전체 | `email`, `password` | `{ accessToken, tokenType: "Bearer", expiresIn }` + `Set-Cookie: refreshToken` | `LOGIN_FAILED` |
+| POST | `/api/auth/reissue` | 전체 | 쿠키 `refreshToken` (바디 없음) | 로그인과 같음 (새 리프레시 토큰도 `Set-Cookie`로) | `REFRESH_TOKEN_INVALID` |
+| POST | `/api/auth/logout` | 전체 | 쿠키 `refreshToken` (바디 없음) | 204, `Max-Age=0` 쿠키로 삭제 | |
 
 **할 일**
 - JWT 라이브러리 추가(`jjwt` 추천), `JwtTokenProvider`, `JwtAuthenticationFilter` 구현. 시크릿은 환경변수.
 - 비밀번호는 `PasswordEncoder`로 암호화. 가입 시 role = USER, 잔액 0, 배송지 없음.
 - 로그인 실패는 이메일·비밀번호 구분 없이 같은 메시지.
 - **토큰 재발급**: 액세스 토큰은 15분(`jwt.access-seconds`), 리프레시 토큰은 7일(`jwt.refresh-seconds`, 지금 주석 처리됨). 재발급할 때 리프레시 토큰도 새로 주고 이전 것은 더 못 쓰게 합니다.
-  - **리프레시 토큰은 바디가 아니라 `Refresh-Token` 헤더로 주고받습니다** (11/30 합의). 로그인·재발급 응답 헤더로 내려주고, 재발급 요청도 이 헤더로 받습니다. 액세스 토큰(`Authorization: Bearer ...`)과 헤더를 나눕니다.
+  - **리프레시 토큰은 바디가 아니라 HttpOnly 쿠키로 주고받습니다** (11/30 변경, #39). 로그인·재발급 때 `Set-Cookie`로 내려주고, 브라우저가 재발급·로그아웃 요청에 자동으로 붙입니다. 액세스 토큰은 지금처럼 바디로 주고 `Authorization: Bearer ...` 헤더로 받습니다.
+  - 쿠키 속성: 이름 `refreshToken`, `HttpOnly`(JS에서 읽을 수 없음), `Path=/api/auth`(인증 API에만 전송), `SameSite=Lax`, `Max-Age` = 리프레시 토큰 만료 시간. `Secure`는 로컬 개발이라 꺼 두고 배포할 때 켭니다.
   - **저장은 Redis** (11/30 합의, DB에는 저장하지 않음): 키 `refresh:{userId}`, 값은 리프레시 토큰, TTL은 리프레시 토큰 만료 시간과 같게 둡니다. 만료되면 Redis가 알아서 지웁니다.
   - 재발급 요청의 토큰이 Redis에 저장된 값과 다르면(이미 쓴 토큰, 지워진 토큰) `REFRESH_TOKEN_INVALID`. 새 토큰으로 덮어써서 이전 토큰을 무효화합니다.
-- **로그아웃** (11/30 추가): Redis의 `refresh:{userId}`를 지웁니다. 이후 그 리프레시 토큰으로 재발급하면 `REFRESH_TOKEN_INVALID`. 이미 받은 액세스 토큰은 만료(15분)까지 쓸 수 있습니다(블랙리스트는 두지 않음). 이미 로그아웃한 상태에서 다시 호출해도 200.
+- **로그아웃** (11/30 추가): 쿠키의 리프레시 토큰으로 회원을 찾아 Redis의 `refresh:{userId}`를 지우고, 쿠키를 `Max-Age=0`으로 지웁니다. 액세스 토큰 없이 쿠키만으로 처리하므로 권한은 전체입니다. 이후 그 리프레시 토큰으로 재발급하면 `REFRESH_TOKEN_INVALID`. 이미 받은 액세스 토큰은 만료(15분)까지 쓸 수 있습니다(블랙리스트는 두지 않음). 쿠키가 없거나 이미 로그아웃한 상태에서 다시 호출해도 204.
 - **테스트 데이터**(local 프로필): 일반 유저 3명(포인트 충전, 배송지 포함), **운영자 1명**, 카테고리 몇 개, 마감 임박 경매 1~2개(시연용).
 
 **먼저**: **3일차까지**. 로그인이 되어야 다른 사람이 Swagger로 테스트할 수 있습니다.

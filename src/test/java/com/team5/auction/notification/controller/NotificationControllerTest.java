@@ -1,0 +1,106 @@
+package com.team5.auction.notification.controller;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.BDDMockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import com.team5.auction.common.entity.RefType;
+import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.common.security.JwtTokenProvider;
+import com.team5.auction.common.security.LoginUser;
+import com.team5.auction.common.security.SecurityConfig;
+import com.team5.auction.common.security.SecurityErrorHandler;
+import com.team5.auction.notification.domain.NotificationType;
+import com.team5.auction.notification.dto.NotificationResponse;
+import com.team5.auction.notification.exception.NotificationErrorCode;
+import com.team5.auction.notification.service.NotificationService;
+import com.team5.auction.user.domain.Role;
+
+/** 알림 API: 토큰의 회원으로 조회·읽음 처리, 기본 정렬, 에러 응답 */
+@WebMvcTest(NotificationController.class)
+@Import({SecurityConfig.class, SecurityErrorHandler.class, JwtTokenProvider.class})
+@TestPropertySource(properties = {
+	"jwt.secret=test-secret-key-must-be-at-least-32-bytes-long",
+	"jwt.access-seconds=3600"
+})
+class NotificationControllerTest {
+
+	private static final Long USER_ID = 7L;
+
+	@Autowired
+	private MockMvc mockMvc;
+	@Autowired
+	private JwtTokenProvider jwtTokenProvider;
+	@MockitoBean
+	private NotificationService notificationService;
+
+	@Test
+	void 내_알림_목록을_최신순_20개로_조회한다() throws Exception {
+		NotificationResponse item = new NotificationResponse(3L, NotificationType.OUTBID, "'맥북' 경매에 더 높은 입찰이 들어왔습니다.",
+			RefType.AUCTION, 10L, false, LocalDateTime.of(2026, 11, 27, 12, 0));
+		given(notificationService.getMyNotifications(eq(USER_ID), any())).willReturn(new PageImpl<>(List.of(item)));
+
+		mockMvc.perform(get("/api/notifications").header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.content[0].id").value(3))
+			.andExpect(jsonPath("$.data.content[0].type").value("OUTBID"))
+			.andExpect(jsonPath("$.data.content[0].refType").value("AUCTION"))
+			.andExpect(jsonPath("$.data.content[0].refId").value(10))
+			.andExpect(jsonPath("$.data.content[0].read").value(false))
+			.andExpect(jsonPath("$.data.totalElements").value(1));
+
+		ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+		then(notificationService).should().getMyNotifications(eq(USER_ID), pageable.capture());
+		assertThat(pageable.getValue().getPageSize()).isEqualTo(20);
+		assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.DESC, "id"));
+	}
+
+	@Test
+	void 토큰_없이_목록을_조회하면_401() throws Exception {
+		mockMvc.perform(get("/api/notifications"))
+			.andExpect(status().isUnauthorized());
+
+		then(notificationService).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 읽음_처리는_토큰의_회원으로_호출하고_200() throws Exception {
+		mockMvc.perform(patch("/api/notifications/{id}/read", 3L).header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.success").value(true));
+
+		then(notificationService).should().markRead(USER_ID, 3L);
+	}
+
+	@Test
+	void 남의_알림이나_없는_알림을_읽음_처리하면_404() throws Exception {
+		willThrow(new BusinessException(NotificationErrorCode.NOTIFICATION_NOT_FOUND))
+			.given(notificationService).markRead(USER_ID, 99L);
+
+		mockMvc.perform(patch("/api/notifications/{id}/read", 99L).header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.error.code").value("NOTIFICATION_NOT_FOUND"));
+	}
+
+	private String bearer() {
+		return "Bearer " + jwtTokenProvider.createAccessToken(new LoginUser(USER_ID, Role.USER));
+	}
+}

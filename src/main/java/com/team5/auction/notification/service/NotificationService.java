@@ -1,12 +1,20 @@
 package com.team5.auction.notification.service;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.team5.auction.common.entity.RefType;
+import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.notification.domain.Notification;
 import com.team5.auction.notification.domain.NotificationType;
+import com.team5.auction.notification.dto.NotificationResponse;
+import com.team5.auction.notification.exception.NotificationErrorCode;
 import com.team5.auction.notification.repository.NotificationRepository;
 import com.team5.auction.user.repository.UserRepository;
 
@@ -20,6 +28,7 @@ public class NotificationService {
 
 	private final NotificationRepository notificationRepository;
 	private final UserRepository userRepository;
+	private final Clock clock;
 
 	/**
 	 * 알림 한 건 저장.
@@ -30,5 +39,18 @@ public class NotificationService {
 	public void send(Long userId, NotificationType type, String message, RefType refType, Long refId) {
 		notificationRepository.save(
 			Notification.create(userRepository.getReferenceById(userId), type, message, refType, refId));
+	}
+
+	/** 내 알림 목록 */
+	public Page<NotificationResponse> getMyNotifications(Long userId, Pageable pageable) {
+		return notificationRepository.findByUserId(userId, pageable).map(NotificationResponse::from);
+	}
+
+	/** 읽음 처리. 남의 알림도 없는 알림과 같게 404로 응답한다 */
+	@Transactional
+	public void markRead(Long userId, Long notificationId) {
+		Notification notification = notificationRepository.findByIdAndUserId(notificationId, userId)
+			.orElseThrow(() -> new BusinessException(NotificationErrorCode.NOTIFICATION_NOT_FOUND));
+		notification.markRead(LocalDateTime.now(clock));
 	}
 }

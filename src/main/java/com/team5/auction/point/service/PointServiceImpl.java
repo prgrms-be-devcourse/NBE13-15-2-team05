@@ -23,7 +23,7 @@ import com.team5.auction.user.domain.User;
 
 import lombok.RequiredArgsConstructor;
 
-/** TODO(포인트): 구현. 시그니처와 트랜잭션 설정은 계약이므로 바꾸지 않습니다. */
+/** 포인트 서비스 구현. 시그니처와 트랜잭션 설정은 계약이므로 바꾸지 않습니다. */
 @Service
 @RequiredArgsConstructor
 public class PointServiceImpl implements PointService {
@@ -65,19 +65,35 @@ public class PointServiceImpl implements PointService {
 	@Override
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void unlockBid(Long auctionId, Long userId, long amount) {
-		throw new UnsupportedOperationException("TODO(포인트)");
+		// 운영자가 경매를 강제 취소하면 최고 입찰자의 홀딩을 푼다 (R-61)
+		User user = lockUser(userId);
+		user.unlock(amount);
+		saveHistory(user, BalanceHistoryType.BID_UNLOCK, amount, RefType.AUCTION, auctionId);
 	}
 
 	@Override
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void confirmPurchase(Long tradeId, Long buyerId, long price, Long sellerId, long settleAmount) {
-		throw new UnsupportedOperationException("TODO(포인트)");
+		Map<Long, User> users = lockUsers(buyerId, sellerId);
+
+		// 구매자의 묶인 포인트에서 거래 금액을 뺀다 (R-53)
+		User buyer = users.get(buyerId);
+		buyer.deductLocked(price);
+		saveHistory(buyer, BalanceHistoryType.PURCHASE, price, RefType.TRADE, tradeId);
+
+		// 판매자에게 수수료를 뺀 정산금을 준다. 차액(price - settleAmount)은 플랫폼 수익 (R-53)
+		User seller = users.get(sellerId);
+		seller.addAvailable(settleAmount);
+		saveHistory(seller, BalanceHistoryType.SETTLE, settleAmount, RefType.TRADE, tradeId);
 	}
 
 	@Override
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void refund(Long tradeId, Long buyerId, long amount) {
-		throw new UnsupportedOperationException("TODO(포인트)");
+		// 거래 금액 전액을 사용 가능 포인트로 돌려준다 (R-55, R-56)
+		User buyer = lockUser(buyerId);
+		buyer.unlock(amount);
+		saveHistory(buyer, BalanceHistoryType.REFUND, amount, RefType.TRADE, tradeId);
 	}
 
 	/** 유저들을 id 오름차순으로 하나씩 잠금. 잠그는 순서가 늘 같아서 데드락이 생기지 않도록 */
