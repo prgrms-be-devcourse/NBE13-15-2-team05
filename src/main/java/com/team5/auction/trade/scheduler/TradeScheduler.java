@@ -7,6 +7,7 @@ import com.team5.auction.trade.repository.TradeRepository;
 import com.team5.auction.trade.service.TradeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -35,9 +36,9 @@ public class TradeScheduler {
         for (Trade trade : trades) {
             try {
                 tradeService.cancelShipTimeout(trade.getId());
-            } catch (BusinessException e) {
+            } catch (BusinessException | OptimisticLockingFailureException e) {
                 // 조회 후 상태가 바뀐 경우 (예: 그 사이 송장 등록)
-                log.info("자동 취소 건너뜀. tradeId={}, code={}", trade.getId(), e.getErrorCode());
+                log.info("자동 취소 건너뜀. tradeId={}, msg={}", trade.getId(), e.getMessage());
             } catch (Exception e) {
                 log.error("송장 기한 초과 자동 취소 실패. tradeId={}", trade.getId(), e);
             }
@@ -53,9 +54,9 @@ public class TradeScheduler {
         for (Trade trade : trades) {
             try {
                 tradeService.autoConfirm(trade.getId());
-            } catch (BusinessException e) {
+            } catch (BusinessException | OptimisticLockingFailureException e) {
                 // 조회 후 상태가 바뀐 경우 (예: 그 사이 수동 확정)
-                log.info("자동 구매확정 건너뜀. tradeId={}, code={}", trade.getId(), e.getErrorCode());
+                log.info("자동 구매확정 건너뜀. tradeId={}, msg={}", trade.getId(), e.getMessage());
             } catch (Exception e) {
                 log.error("자동 구매확정 실패. tradeId={}", trade.getId(), e);
             }
