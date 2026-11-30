@@ -3,9 +3,9 @@ package com.team5.auction.user.service;
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.common.security.JwtTokenProvider;
 import com.team5.auction.common.security.LoginUser;
+import com.team5.auction.user.dto.TokenResponse;
 import com.team5.auction.user.domain.User;
 import com.team5.auction.user.dto.LoginRequest;
-import com.team5.auction.user.dto.LoginResponse;
 import com.team5.auction.user.dto.SignupRequest;
 import com.team5.auction.user.dto.SignupResponse;
 import com.team5.auction.user.exception.UserErrorCode;
@@ -52,7 +52,7 @@ public class AuthService {
     }
 
     @Transactional(readOnly = true)
-    public LoginResponse login(LoginRequest request){
+    public TokenResponse login(LoginRequest request){
 
         if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new BusinessException(UserErrorCode.LOGIN_FAILED);
@@ -66,6 +66,30 @@ public class AuthService {
         }
         LoginUser loginUser = new LoginUser(user.getId(), user.getRole());
 
-        return LoginResponse.of(jwtTokenProvider.createAccessToken(loginUser), jwtTokenProvider.getAccessSeconds());
+        return new TokenResponse(
+                jwtTokenProvider.createAccessToken(loginUser),
+                jwtTokenProvider.createRefreshToken(user.getId()),
+                jwtTokenProvider.getAccessSeconds()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public TokenResponse reissue(String refreshToken){
+        Long userId;
+        try {
+            userId = jwtTokenProvider.parseRefresh(refreshToken);
+        } catch(BusinessException ex){
+            throw new BusinessException(UserErrorCode.REFRESH_TOKEN_INVALID);
+        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(()-> new BusinessException(UserErrorCode.REFRESH_TOKEN_INVALID));
+
+        LoginUser loginUser = new LoginUser(user.getId(), user.getRole());
+
+        return new TokenResponse(
+                jwtTokenProvider.createAccessToken(loginUser),
+                jwtTokenProvider.createRefreshToken(user.getId()),
+                jwtTokenProvider.getAccessSeconds()
+        );
     }
 }
