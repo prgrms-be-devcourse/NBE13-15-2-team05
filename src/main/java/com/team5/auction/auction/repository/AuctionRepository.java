@@ -75,7 +75,11 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 			@Param("user") User user,
 			@Param("status") AuctionStatus status,
 			Pageable pageable);
-	//경매 테이블과 이미지 테이블이 달라 락이 안거리는 문제 때문에 만든 기능
+	/**
+	 * 수정·취소용 조회. 커밋할 때 version을 무조건 올린다.
+	 * 이미지(mappedBy 컬렉션)만 바꾸면 Auction 행이 바뀌지 않아 version이 그대로라서,
+	 * 그사이 들어온 입찰과의 충돌(R-06, R-16)을 놓친다. 강제로 올려 한쪽만 성공하게 한다.
+	 */
 	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
 	@Query("select a from Auction a where a.id = :id")
 	Optional<Auction> findForEditById(@Param("id") Long id);
