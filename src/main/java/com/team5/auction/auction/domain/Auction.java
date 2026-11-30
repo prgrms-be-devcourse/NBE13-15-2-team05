@@ -179,7 +179,9 @@ public class Auction extends BaseEntity {
 
 	/** ACTIVE → CANCELED (판매자 또는 운영자) */
 	public void cancel() {
-		throw new UnsupportedOperationException("TODO(경매)");
+		if (status != AuctionStatus.ACTIVE)
+			throw new IllegalStateException("ACTIVE 경매만 취소 가능");
+		status = AuctionStatus.CANCELED;
 	}
 
 	/** status == ACTIVE && bidCount == 0 (R-06) */

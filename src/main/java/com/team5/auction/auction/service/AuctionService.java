@@ -6,6 +6,7 @@ import com.team5.auction.auction.dto.AuctionCreateRequest;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.auction.dto.AuctionResponse;
 import com.team5.auction.auction.dto.AuctionUpdateRequest;
+import com.team5.auction.auction.event.AuctionCanceledEvent;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.repository.AuctionRepository;
 import com.team5.auction.bid.service.BidUnitPolicy;
@@ -18,6 +19,7 @@ import com.team5.auction.user.domain.User;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -52,6 +54,9 @@ public class AuctionService {
 
     // 입찰 단위 정책 (R-13). 상세조회의 minimumNextBid 계산용
     private final BidUnitPolicy bidUnitPolicy;
+
+    // 취소 이벤트 발행용. 알림 모듈이 커밋 후에 받는다 (docs/모듈_계약서.md)
+    private final ApplicationEventPublisher eventPublisher;
 
 
     @Transactional
@@ -157,6 +162,24 @@ public class AuctionService {
         return AuctionResponse.of(auction, minimumNextBid, true);   // 판매자 본인만 수정하므로 mine = true
     }
 
+    @Transactional
+    public void cancel(Long userId, Long auctionId){
+        Auction auction = auctionRepository.findForEditById(auctionId)
+                .orElseThrow(() -> new BusinessException(AuctionErrorCode.AUCTION_NOT_FOUND));
+
+        if (!auction.isSeller(userId)) {
+            throw new BusinessException(AuctionErrorCode.AUCTION_NOT_OWNER);
+        }
+        if (!auction.isEditable()) {
+            throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);
+        }
+
+        auction.cancel();
+
+        // 판매자 본인 취소는 알림이 없지만 계약대로 발행한다. 입찰 0건이라 최고 입찰자는 항상 없다
+        eventPublisher.publishEvent(new AuctionCanceledEvent(
+                auction.getId(), auction.getTitle(), userId, null, false));
+    }
 
     // 경매 기간 검증
     private void validatePeriod(int durationDays) {

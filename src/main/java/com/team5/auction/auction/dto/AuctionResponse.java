@@ -33,10 +33,6 @@ public record AuctionResponse(
         }
     }
 
-    /**
-     * @param minimumNextBid 다음 입찰 최소 금액 (입찰 단위 정책으로 서비스에서 계산)
-     * @param mine           조회자가 판매자 본인인지 (비로그인이면 false)
-     */
     public static AuctionResponse of(Auction auction, long minimumNextBid, boolean mine) {
         return new AuctionResponse(
                 auction.getId(),

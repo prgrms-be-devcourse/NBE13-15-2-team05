@@ -72,8 +72,6 @@ public class AuctionController {
         return ApiResponse.ok(auctionService.update(loginUser.id(), auctionId, request));
     }
 
-    // ===== 아래는 틀만 잡아 둔 API (TODO) =====
-
     // 경매 취소 - 판매자만 (입찰 0건일 때만, R-06)
     // 에러: AUCTION_NOT_OWNER, AUCTION_NOT_EDITABLE / 취소 시 AuctionCanceledEvent(byAdmin = false)
     @PostMapping("/auctions/{auctionId}/cancel")
@@ -81,8 +79,8 @@ public class AuctionController {
             @AuthenticationPrincipal LoginUser loginUser,
             @PathVariable Long auctionId) {
 
-        // TODO: auctionService.cancel(loginUser.id(), auctionId) 구현 후 연결
-        throw new UnsupportedOperationException("경매 취소는 아직 구현되지 않았습니다.");
+        auctionService.cancel(loginUser.id(), auctionId);
+        return ApiResponse.ok();
     }
 
     // 내 판매 목록 - USER

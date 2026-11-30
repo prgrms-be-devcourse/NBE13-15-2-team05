@@ -21,6 +21,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -33,6 +34,7 @@ import com.team5.auction.auction.dto.AuctionCreateRequest;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.auction.dto.AuctionResponse;
 import com.team5.auction.auction.dto.AuctionUpdateRequest;
+import com.team5.auction.auction.event.AuctionCanceledEvent;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.repository.AuctionRepository;
 import com.team5.auction.bid.service.BidUnitPolicy;
@@ -66,6 +68,8 @@ class AuctionServiceTest {
 	private Category category;
 	@Mock
 	private BidUnitPolicy bidUnitPolicy;
+	@Mock
+	private ApplicationEventPublisher eventPublisher;
 
 	private AuctionService auctionService;
 
@@ -73,7 +77,7 @@ class AuctionServiceTest {
 	void setUp() {
 		Clock fixedClock = Clock.fixed(ZonedDateTime.of(NOW, ZONE).toInstant(), ZONE);
 		auctionService = new AuctionService(fixedClock, policy(true, 30, 60),
-			auctionRepository, userRepository, categoryRepository, bidUnitPolicy);
+			auctionRepository, userRepository, categoryRepository, bidUnitPolicy, eventPublisher);
 	}
 
 	@Test
@@ -109,7 +113,7 @@ class AuctionServiceTest {
 		Auction before = auctionService.create(1L, request(7, List.of("https://example.com/a.jpg")));
 
 		AuctionService changedPolicyService = new AuctionService(Clock.system(ZONE), policy(false, 10, 5),
-			auctionRepository, userRepository, categoryRepository, bidUnitPolicy);
+			auctionRepository, userRepository, categoryRepository, bidUnitPolicy, eventPublisher);
 		Auction after = changedPolicyService.create(1L, request(7, List.of("https://example.com/a.jpg")));
 
 		assertThat(before.isExtendEnabled()).isTrue();
@@ -478,6 +482,55 @@ class AuctionServiceTest {
 				new AuctionUpdateRequest(99L, "아이패드", null, null, null, null)),
 			CategoryErrorCode.CATEGORY_NOT_FOUND);
 		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
+	}
+
+	// ---- 경매 취소 (R-06) ----
+
+	@Test
+	void 판매자가_취소하면_CANCELED가_되고_byAdmin_false_이벤트를_발행한다() {
+		Auction auction = editableAuctionOf(1L);
+
+		auctionService.cancel(1L, 100L);
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.CANCELED);
+		then(eventPublisher).should().publishEvent(
+			new AuctionCanceledEvent(100L, "맥북 프로", 1L, null, false));
+	}
+
+	@Test
+	void 취소할_경매가_없으면_AUCTION_NOT_FOUND이고_이벤트를_발행하지_않는다() {
+		given(auctionRepository.findForEditById(100L)).willReturn(Optional.empty());
+
+		assertErrorCode(() -> auctionService.cancel(1L, 100L), AuctionErrorCode.AUCTION_NOT_FOUND);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 판매자가_아니면_AUCTION_NOT_OWNER이고_취소하지_않는다() {
+		Auction auction = editableAuctionOf(1L);
+
+		assertErrorCode(() -> auctionService.cancel(2L, 100L), AuctionErrorCode.AUCTION_NOT_OWNER);
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.ACTIVE);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 입찰이_있으면_AUCTION_NOT_EDITABLE이고_취소하지_않는다() {
+		Auction auction = editableAuctionOf(1L);
+		auction.applyBid(mock(User.class), 20_000L, NOW.plusHours(1));
+
+		assertErrorCode(() -> auctionService.cancel(1L, 100L), AuctionErrorCode.AUCTION_NOT_EDITABLE);
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.ACTIVE);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 이미_취소된_경매를_다시_취소하면_AUCTION_NOT_EDITABLE() {
+		Auction auction = editableAuctionOf(1L);
+		auction.cancel();
+
+		assertErrorCode(() -> auctionService.cancel(1L, 100L), AuctionErrorCode.AUCTION_NOT_EDITABLE);
+		then(eventPublisher).shouldHaveNoInteractions();
 	}
 
 	/** sellerId가 판매자인, 수정 가능한 경매를 저장소에서 찾을 수 있게 한다 */
