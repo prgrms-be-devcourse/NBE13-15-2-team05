@@ -128,7 +128,7 @@
 | GET | `/api/auctions` | 전체 | `categoryId?`, `status?`(기본 ACTIVE), `sort?`, `page`, `size` | Page 목록 항목 ① | |
 | GET | `/api/auctions/{id}` | 전체 | | 상세 ② | `AUCTION_NOT_FOUND` |
 | PATCH | `/api/auctions/{id}` | 판매자 | 등록과 같은 필드(`durationDays` 제외), 보낸 것만 수정 | 상세 ② | `AUCTION_NOT_OWNER`, `AUCTION_NOT_EDITABLE` + 등록 검증 |
-| POST | `/api/auctions/{id}/cancel` | 판매자 | | 200 | `AUCTION_NOT_OWNER`, `AUCTION_NOT_EDITABLE` |
+| POST | `/api/auctions/{id}/cancel` | 판매자 | | 200 | `AUCTION_NOT_OWNER`, `AUCTION_NOT_EDITABLE`(입찰 있음, 진행 중 아님, 마감 시각 지남) |
 | GET | `/api/users/me/auctions` | USER | `status?`, `page`, `size` | Page 목록 항목 ① | |
 
 - ① 목록 항목: `{ id, title, thumbnailUrl, categoryName, currentPrice, buyNowPrice, bidCount, status, endAt }`
@@ -152,7 +152,7 @@
 
 | Method | URI | 권한 | 요청 | 응답 | 에러 |
 | --- | --- | --- | --- | --- | --- |
-| POST | `/api/admin/auctions/{id}/cancel` | ADMIN | | 200 | `AUCTION_NOT_FOUND`, `AUCTION_NOT_EDITABLE`(진행 중이 아님) |
+| POST | `/api/admin/auctions/{id}/cancel` | ADMIN | | 200 | `AUCTION_NOT_FOUND`, `AUCTION_NOT_EDITABLE`(진행 중 아님, 마감 시각 지남). 입찰과 겹치면 409 |
 
 - 입찰이 있어도 취소할 수 있습니다. 최고 입찰자가 있으면 `pointService.unlockBid(...)`, `AuctionCanceledEvent(byAdmin = true)`.
 
