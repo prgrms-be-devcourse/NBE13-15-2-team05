@@ -7,6 +7,7 @@ import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.auction.dto.AuctionResponse;
 import com.team5.auction.auction.dto.AuctionUpdateRequest;
 import com.team5.auction.auction.event.AuctionCanceledEvent;
+import com.team5.auction.auction.event.AuctionFailedEvent;
 import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.repository.AuctionRepository;
 import com.team5.auction.bid.service.BidUnitPolicy;
@@ -15,6 +16,10 @@ import com.team5.auction.category.exception.CategoryErrorCode;
 import com.team5.auction.category.repository.CategoryRepository;
 import com.team5.auction.common.config.AuctionPolicyProperties;
 import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.point.service.PointService;
+import com.team5.auction.trade.domain.TradeType;
+import com.team5.auction.trade.service.TradeService;
+import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.domain.User;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
@@ -57,6 +62,11 @@ public class AuctionService {
 
     // 취소 이벤트 발행용. 알림 모듈이 커밋 후에 받는다 (docs/모듈_계약서.md)
     private final ApplicationEventPublisher eventPublisher;
+
+    private final PointService pointService;
+
+    // 낙찰 시 거래 생성용 (R-42)
+    private final TradeService tradeService;
 
 
     @Transactional
@@ -173,12 +183,80 @@ public class AuctionService {
         if (!auction.isEditable()) {
             throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);
         }
+        requireNotEnded(auction);
 
         auction.cancel();
 
         // 판매자 본인 취소는 알림이 없지만 계약대로 발행한다. 입찰 0건이라 최고 입찰자는 항상 없다
         eventPublisher.publishEvent(new AuctionCanceledEvent(
                 auction.getId(), auction.getTitle(), userId, null, false));
+    }
+
+    @Transactional
+    public void adminCancel(Long userId, Long auctionId){
+        Auction auction = auctionRepository.findById(auctionId)
+                .orElseThrow(() -> new BusinessException(AuctionErrorCode.AUCTION_NOT_FOUND));
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
+        if (user.getRole() != Role.ADMIN) {
+            throw new BusinessException(AuctionErrorCode.AUCTION_NOT_OWNER);
+        }
+        requireNotEnded(auction);
+        User highestbidderid = auction.getHighestBidder();
+        long currentPrice = auction.getCurrentPrice();
+        auction.cancel();
+        auctionRepository.flush();   // 경매 먼저 반영해서 버전 충돌을 여기서 확인
+        if(highestbidderid != null){
+            pointService.unlockBid(auctionId, highestbidderid.getId(), currentPrice);
+        }
+
+
+        eventPublisher.publishEvent(new AuctionCanceledEvent(
+                auction.getId(), auction.getTitle(), auction.getSeller().getId(), highestbidderid != null? highestbidderid.getId() : null, true));
+    }
+
+    /** 마감 시각이 지난 진행 중 경매 id. 스케줄러가 한 건씩 close(id)를 부른다 */
+    public List<Long> findIdsToClose() {
+        return auctionRepository.findIdsByStatusAndEndAtNotAfter(AuctionStatus.ACTIVE, LocalDateTime.now(clock));
+    }
+
+    /**
+     * 경매 종료 (R-41, R-42). 스케줄러가 한 건씩 부르므로 경매마다 별도 트랜잭션이다.
+     * 입찰이 있으면 SOLD로 바꾸고 최고 입찰자와 거래를 만든다. 묶여 있던 구매자 포인트는 그대로 에스크로로 남는다.
+     * 입찰이 없으면 FAILED로 바꾸고 AuctionFailedEvent를 발행한다 (판매자에게 유찰 알림).
+     */
+    @Transactional
+    public void close(Long auctionId) {
+        Auction auction = auctionRepository.findById(auctionId)
+                .orElseThrow(() -> new BusinessException(AuctionErrorCode.AUCTION_NOT_FOUND));
+
+        // 조회한 뒤 그사이 즉시구매·취소됐거나, 마감 직전 입찰로 연장됐으면(R-30) 이번에는 건너뛴다
+        if (auction.isOpenAt(LocalDateTime.now(clock)) || auction.getStatus() != AuctionStatus.ACTIVE) {
+            return;
+        }
+
+        auction.close();
+        // 입찰과 같은 순서로 경매를 먼저 반영해, 마감 직전 입찰과 겹치면 거래를 만들기 전에 version 충돌로 끝낸다 (R-16).
+        // 충돌한 경매는 ACTIVE로 남아 다음 실행 때 다시 처리된다
+        auctionRepository.flush();
+
+        if (auction.getStatus() == AuctionStatus.SOLD) {
+            tradeService.createTrade(auction, auction.getHighestBidder(), TradeType.BID_WIN, auction.getCurrentPrice());
+        } else {
+            eventPublisher.publishEvent(new AuctionFailedEvent(
+                    auction.getId(), auction.getTitle(), auction.getSeller().getId()));
+        }
+    }
+
+    /**
+     * 마감 시각이 지난 경매는 취소할 수 없다. 상태는 아직 ACTIVE여도 스케줄러가 SOLD·FAILED로 끝내야 할 경매다.
+     * (팀 결정: 스케줄러가 돌기 전 최대 1분 사이에 낙찰될 경매가 취소되는 것을 막는다)
+     */
+    private void requireNotEnded(Auction auction) {
+        if (!auction.getEndAt().isAfter(LocalDateTime.now(clock))) {
+            throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);
+        }
     }
 
     // 경매 기간 검증

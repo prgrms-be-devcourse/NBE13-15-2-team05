@@ -44,6 +44,11 @@ import com.team5.auction.category.repository.CategoryRepository;
 import com.team5.auction.common.config.AuctionPolicyProperties;
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.common.exception.ErrorCode;
+import com.team5.auction.auction.event.AuctionFailedEvent;
+import com.team5.auction.point.service.PointService;
+import com.team5.auction.trade.domain.TradeType;
+import com.team5.auction.trade.service.TradeService;
+import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.domain.User;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
@@ -70,6 +75,10 @@ class AuctionServiceTest {
 	private BidUnitPolicy bidUnitPolicy;
 	@Mock
 	private ApplicationEventPublisher eventPublisher;
+	@Mock
+	private PointService pointService;
+	@Mock
+	private TradeService tradeService;
 
 	private AuctionService auctionService;
 
@@ -77,7 +86,7 @@ class AuctionServiceTest {
 	void setUp() {
 		Clock fixedClock = Clock.fixed(ZonedDateTime.of(NOW, ZONE).toInstant(), ZONE);
 		auctionService = new AuctionService(fixedClock, policy(true, 30, 60),
-			auctionRepository, userRepository, categoryRepository, bidUnitPolicy, eventPublisher);
+			auctionRepository, userRepository, categoryRepository, bidUnitPolicy, eventPublisher, pointService, tradeService);
 	}
 
 	@Test
@@ -113,7 +122,7 @@ class AuctionServiceTest {
 		Auction before = auctionService.create(1L, request(7, List.of("https://example.com/a.jpg")));
 
 		AuctionService changedPolicyService = new AuctionService(Clock.system(ZONE), policy(false, 10, 5),
-			auctionRepository, userRepository, categoryRepository, bidUnitPolicy, eventPublisher);
+			auctionRepository, userRepository, categoryRepository, bidUnitPolicy, eventPublisher, pointService, tradeService);
 		Auction after = changedPolicyService.create(1L, request(7, List.of("https://example.com/a.jpg")));
 
 		assertThat(before.isExtendEnabled()).isTrue();
@@ -531,6 +540,200 @@ class AuctionServiceTest {
 
 		assertErrorCode(() -> auctionService.cancel(1L, 100L), AuctionErrorCode.AUCTION_NOT_EDITABLE);
 		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	// ---- 운영자 강제 취소 (R-61) ----
+
+	@Test
+	void 운영자가_입찰_있는_경매를_취소하면_최고_입찰자_포인트를_풀고_byAdmin_true_이벤트를_발행한다() {
+		Auction auction = auctionForAdmin();
+		User bidder = mock(User.class);
+		given(bidder.getId()).willReturn(5L);
+		auction.applyBid(bidder, 20_000L, NOW.plusHours(1));
+		givenAdmin(9L);
+
+		auctionService.adminCancel(9L, 100L);
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.CANCELED);
+		then(pointService).should().unlockBid(100L, 5L, 20_000L);   // 운영자(9L)가 아니라 최고 입찰자(5L)
+		then(eventPublisher).should().publishEvent(
+			new AuctionCanceledEvent(100L, "맥북 프로", 1L, 5L, true));
+	}
+
+	@Test
+	void 운영자가_입찰_없는_경매를_취소하면_포인트는_건드리지_않고_최고_입찰자_없이_이벤트를_발행한다() {
+		Auction auction = auctionForAdmin();
+		givenAdmin(9L);
+
+		auctionService.adminCancel(9L, 100L);
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.CANCELED);
+		then(pointService).shouldHaveNoInteractions();
+		then(eventPublisher).should().publishEvent(
+			new AuctionCanceledEvent(100L, "맥북 프로", 1L, null, true));
+	}
+
+	@Test
+	void 운영자_취소할_경매가_없으면_AUCTION_NOT_FOUND() {
+		given(auctionRepository.findById(100L)).willReturn(Optional.empty());
+
+		assertErrorCode(() -> auctionService.adminCancel(9L, 100L), AuctionErrorCode.AUCTION_NOT_FOUND);
+		then(pointService).shouldHaveNoInteractions();
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 진행중이_아닌_경매를_운영자가_취소하면_AUCTION_NOT_EDITABLE이고_포인트와_이벤트는_없다() {
+		Auction auction = auctionForAdmin();
+		User bidder = mock(User.class);
+		auction.applyBid(bidder, 20_000L, NOW.plusHours(1));
+		auction.markBoughtNow();
+		givenAdmin(9L);
+
+		assertErrorCode(() -> auctionService.adminCancel(9L, 100L), AuctionErrorCode.AUCTION_NOT_EDITABLE);
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.BOUGHT_NOW);
+		then(pointService).shouldHaveNoInteractions();
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 운영자가_아니면_AUCTION_NOT_OWNER이고_취소하지_않는다() {
+		Auction auction = auctionForAdmin();
+		User user = mock(User.class);
+		given(user.getRole()).willReturn(Role.USER);
+		given(userRepository.findById(9L)).willReturn(Optional.of(user));
+
+		assertErrorCode(() -> auctionService.adminCancel(9L, 100L), AuctionErrorCode.AUCTION_NOT_OWNER);
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.ACTIVE);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	// ---- 경매 종료 (R-41, R-42) ----
+
+	@Test
+	void 마감된_경매에_입찰이_있으면_SOLD가_되고_최고_입찰자와_낙찰_거래를_만든다() {
+		Auction auction = auctionForAdmin();
+		User bidder = mock(User.class);
+		auction.applyBid(bidder, 20_000L, NOW.minusDays(1));
+		expire(auction);
+
+		auctionService.close(100L);
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.SOLD);
+		then(tradeService).should().createTrade(auction, bidder, TradeType.BID_WIN, 20_000L);
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 마감된_경매에_입찰이_없으면_FAILED가_되고_유찰_이벤트를_발행한다() {
+		Auction auction = auctionForAdmin();
+		expire(auction);
+
+		auctionService.close(100L);
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.FAILED);
+		then(eventPublisher).should().publishEvent(new AuctionFailedEvent(100L, "맥북 프로", 1L));
+		then(tradeService).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 마감_시각이_아직이면_종료하지_않는다() {
+		Auction auction = auctionForAdmin();   // endAt = NOW + 7일
+
+		auctionService.close(100L);
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.ACTIVE);
+		then(tradeService).shouldHaveNoInteractions();
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 마감_시각과_현재가_같으면_종료한다() {
+		Auction auction = auctionForAdmin();
+		ReflectionTestUtils.setField(auction, "endAt", NOW);   // isOpenAt은 now < endAt일 때만 열림
+
+		auctionService.close(100L);
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.FAILED);
+	}
+
+	@Test
+	void 조회_후_그사이_즉시구매된_경매는_건너뛴다() {
+		Auction auction = auctionForAdmin();
+		auction.applyBid(mock(User.class), 50_000L, NOW.minusDays(1));
+		auction.markBoughtNow();
+		expire(auction);
+
+		auctionService.close(100L);
+
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.BOUGHT_NOW);
+		then(tradeService).shouldHaveNoInteractions();
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 종료할_경매가_없으면_AUCTION_NOT_FOUND() {
+		given(auctionRepository.findById(100L)).willReturn(Optional.empty());
+
+		assertErrorCode(() -> auctionService.close(100L), AuctionErrorCode.AUCTION_NOT_FOUND);
+	}
+
+	@Test
+	void 종료_대상은_현재_시각_기준으로_진행중_경매를_조회한다() {
+		given(auctionRepository.findIdsByStatusAndEndAtNotAfter(AuctionStatus.ACTIVE, NOW)).willReturn(List.of(1L, 2L));
+
+		assertThat(auctionService.findIdsToClose()).containsExactly(1L, 2L);
+	}
+
+	// ---- 마감된 경매는 취소 불가 (팀 결정) ----
+
+	@Test
+	void 마감_시각이_지난_경매는_판매자가_취소할_수_없다() {
+		Auction auction = editableAuctionOf(1L);
+		expire(auction);
+
+		assertErrorCode(() -> auctionService.cancel(1L, 100L), AuctionErrorCode.AUCTION_NOT_EDITABLE);
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.ACTIVE);   // 스케줄러가 FAILED로 끝낼 경매
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 마감_시각과_현재가_같아도_판매자가_취소할_수_없다() {
+		Auction auction = editableAuctionOf(1L);
+		ReflectionTestUtils.setField(auction, "endAt", NOW);
+
+		assertErrorCode(() -> auctionService.cancel(1L, 100L), AuctionErrorCode.AUCTION_NOT_EDITABLE);
+	}
+
+	@Test
+	void 마감_시각이_지난_경매는_운영자도_취소할_수_없고_포인트를_풀지_않는다() {
+		Auction auction = auctionForAdmin();
+		auction.applyBid(mock(User.class), 20_000L, NOW.minusDays(1));
+		expire(auction);
+		givenAdmin(9L);
+
+		assertErrorCode(() -> auctionService.adminCancel(9L, 100L), AuctionErrorCode.AUCTION_NOT_EDITABLE);
+		assertThat(auction.getStatus()).isEqualTo(AuctionStatus.ACTIVE);   // 스케줄러가 SOLD로 끝낼 경매
+		then(pointService).shouldHaveNoInteractions();
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	private void expire(Auction auction) {
+		ReflectionTestUtils.setField(auction, "endAt", NOW.minusMinutes(1));
+	}
+
+	/** 판매자 id가 1L인 진행 중 경매를 findById로 찾을 수 있게 한다 (운영자 취소는 findById로 조회) */
+	private Auction auctionForAdmin() {
+		lenient().when(seller.getId()).thenReturn(1L);   // 실패 케이스에서는 이벤트까지 가지 않아 쓰이지 않는다
+		Auction auction = buildAuction();
+		given(auctionRepository.findById(100L)).willReturn(Optional.of(auction));
+		return auction;
+	}
+
+	private void givenAdmin(Long adminId) {
+		User admin = mock(User.class);
+		given(admin.getRole()).willReturn(Role.ADMIN);
+		given(userRepository.findById(adminId)).willReturn(Optional.of(admin));
 	}
 
 	/** sellerId가 판매자인, 수정 가능한 경매를 저장소에서 찾을 수 있게 한다 */

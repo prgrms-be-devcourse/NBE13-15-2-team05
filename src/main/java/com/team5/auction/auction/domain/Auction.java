@@ -4,8 +4,10 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.category.domain.Category;
 import com.team5.auction.common.entity.BaseEntity;
+import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.user.domain.User;
 
 import jakarta.persistence.CascadeType;
@@ -174,13 +176,16 @@ public class Auction extends BaseEntity {
 
 	/** 스케줄러에서 호출. 입찰이 있으면 SOLD, 없으면 FAILED (R-41) */
 	public void close() {
-		throw new UnsupportedOperationException("TODO(경매)");
+		// 사용자 요청이 아니라 스케줄러 내부 호출이라 markBoughtNow와 같이 IllegalStateException을 쓴다
+		if (status != AuctionStatus.ACTIVE)
+			throw new IllegalStateException("ACTIVE 경매만 종료 가능");
+		status = bidCount > 0 ? AuctionStatus.SOLD : AuctionStatus.FAILED;
 	}
 
 	/** ACTIVE → CANCELED (판매자 또는 운영자) */
 	public void cancel() {
 		if (status != AuctionStatus.ACTIVE)
-			throw new IllegalStateException("ACTIVE 경매만 취소 가능");
+			throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);
 		status = AuctionStatus.CANCELED;
 	}
 
