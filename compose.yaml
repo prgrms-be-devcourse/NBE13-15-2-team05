@@ -10,3 +10,9 @@ services:
       - 'TZ=Asia/Seoul'
     ports:
       - '13306:3306'   # DB 툴 접속용: localhost:13306
+
+  redis:
+    image: redis:7.4
+    container_name: auction-redis
+    ports:
+      - "16379:6379"

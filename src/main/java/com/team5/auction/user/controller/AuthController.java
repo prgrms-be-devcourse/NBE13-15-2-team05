@@ -58,7 +58,11 @@ public class AuthController {
     @Operation(summary = "로그아웃")
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void logout(HttpServletResponse response){
+    public void logout(
+            @CookieValue(name = "refreshToken", required = false) String refreshToken,
+            HttpServletResponse response){
+
+        this.authService.logout(refreshToken);
         this.cookieAuthWriter.clearRefresh(response);
     }
 }

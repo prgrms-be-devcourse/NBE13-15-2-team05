@@ -3,11 +3,12 @@ package com.team5.auction.user.service;
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.common.security.JwtTokenProvider;
 import com.team5.auction.common.security.LoginUser;
-import com.team5.auction.user.dto.TokenResponse;
+import com.team5.auction.common.security.RefreshTokenStore;
 import com.team5.auction.user.domain.User;
 import com.team5.auction.user.dto.LoginRequest;
 import com.team5.auction.user.dto.SignupRequest;
 import com.team5.auction.user.dto.SignupResponse;
+import com.team5.auction.user.dto.TokenResponse;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final RefreshTokenStore refreshTokenStore;
 
     @Transactional
     public SignupResponse signup(SignupRequest request){
@@ -64,13 +66,7 @@ public class AuthService {
         if(!passwordEncoder.matches(request.password(), user.getPassword())){
             throw new BusinessException(UserErrorCode.LOGIN_FAILED);
         }
-        LoginUser loginUser = new LoginUser(user.getId(), user.getRole());
-
-        return new TokenResponse(
-                jwtTokenProvider.createAccessToken(loginUser),
-                jwtTokenProvider.createRefreshToken(user.getId()),
-                jwtTokenProvider.getAccessSeconds()
-        );
+        return issueTokens(user);
     }
 
     @Transactional(readOnly = true)
@@ -81,14 +77,38 @@ public class AuthService {
         } catch(BusinessException ex){
             throw new BusinessException(UserErrorCode.REFRESH_TOKEN_INVALID);
         }
+
+        // 레디스에 저장된 리프레시 토큰의 유저 아이디를 받음. 없으면 재발급에 쓴 토큰이거나 로그아웃
+        Long storedUserId = refreshTokenStore.consume(refreshToken)
+                .orElseThrow(() -> new BusinessException(UserErrorCode.REFRESH_TOKEN_INVALID));
+
+        // 레디스에 저장된 유저 아이디와 맞지 않으면 거절
+        if(!userId.equals(storedUserId)){
+            throw new BusinessException(UserErrorCode.REFRESH_TOKEN_INVALID);
+        }
+
         User user = userRepository.findById(userId)
                 .orElseThrow(()-> new BusinessException(UserErrorCode.REFRESH_TOKEN_INVALID));
 
+        return issueTokens(user);
+    }
+
+    // 레디스에서 리프레시 토큰을 지움
+    public void logout(String refreshToken) {
+        refreshTokenStore.delete(refreshToken);
+    }
+
+    private TokenResponse issueTokens(User user){
         LoginUser loginUser = new LoginUser(user.getId(), user.getRole());
 
+        String accessToken = jwtTokenProvider.createAccessToken(loginUser);
+        String refreshToken = jwtTokenProvider.createRefreshToken(user.getId());
+
+        refreshTokenStore.save(refreshToken, user.getId());
+
         return new TokenResponse(
-                jwtTokenProvider.createAccessToken(loginUser),
-                jwtTokenProvider.createRefreshToken(user.getId()),
+                accessToken,
+                refreshToken,
                 jwtTokenProvider.getAccessSeconds()
         );
     }
