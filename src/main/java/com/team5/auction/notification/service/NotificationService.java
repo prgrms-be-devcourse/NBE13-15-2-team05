@@ -3,6 +3,7 @@ package com.team5.auction.notification.service;
 import java.time.Clock;
 import java.time.LocalDateTime;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.notification.domain.Notification;
 import com.team5.auction.notification.domain.NotificationType;
 import com.team5.auction.notification.dto.NotificationResponse;
+import com.team5.auction.notification.event.NotificationCreatedEvent;
 import com.team5.auction.notification.exception.NotificationErrorCode;
 import com.team5.auction.notification.repository.NotificationRepository;
 import com.team5.auction.user.repository.UserRepository;
@@ -29,16 +31,19 @@ public class NotificationService {
 	private final NotificationRepository notificationRepository;
 	private final UserRepository userRepository;
 	private final Clock clock;
+	private final ApplicationEventPublisher eventPublisher;
 
 	/**
 	 * 알림 한 건 저장.
 	 * 커밋 후 리스너에서 부르므로 원래 트랜잭션은 이미 끝났다. 새 트랜잭션을 열어야 저장된다 (계약서 6.2).
 	 * 받는 사람은 이벤트에 id로만 오므로 조회 없이 참조만 건다.
+	 * 저장한 알림은 이 트랜잭션이 커밋된 뒤 실시간 구독자에게도 보낸다 (NotificationStream).
 	 */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public void send(Long userId, NotificationType type, String message, RefType refType, Long refId) {
-		notificationRepository.save(
+		Notification notification = notificationRepository.save(
 			Notification.create(userRepository.getReferenceById(userId), type, message, refType, refId));
+		eventPublisher.publishEvent(new NotificationCreatedEvent(userId, NotificationResponse.from(notification)));
 	}
 
 	/** 내 알림 목록 */

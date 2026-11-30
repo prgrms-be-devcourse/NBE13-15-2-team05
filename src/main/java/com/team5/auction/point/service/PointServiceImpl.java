@@ -108,7 +108,7 @@ public class PointServiceImpl implements PointService {
 	/**
 	 * 유저를 FOR UPDATE로 잠그면서 DB의 최신 잔액으로 다시 읽습니다.
 	 * 호출한 쪽이 같은 트랜잭션에서 락 없이 먼저 읽은 유저는 1차 캐시에 옛 잔액이 남아 있기 때문입니다.
-	 * 잠금 쿼리(findAllByIdInForUpdate)로 먼저 잠그면 Hibernate가 refresh를 락 없는 SELECT로 보내서
+	 * 잠금 쿼리(SELECT ... FOR UPDATE)로 먼저 잠그면 Hibernate가 refresh를 락 없는 SELECT로 보내서
 	 * MySQL(REPEATABLE READ)에서는 옛 잔액을 다시 읽습니다. 그래서 잠금과 다시 읽기를 refresh 한 번에 합니다.
 	 * 이 트랜잭션에서 이미 잠근 유저는 다시 읽지 않습니다. 아직 DB에 반영하지 않은 변경이 덮어써지기 때문입니다.
 	 */

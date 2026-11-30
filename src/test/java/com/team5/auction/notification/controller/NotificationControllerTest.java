@@ -18,9 +18,12 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.team5.auction.common.entity.RefType;
 import com.team5.auction.common.exception.BusinessException;
@@ -32,9 +35,10 @@ import com.team5.auction.notification.domain.NotificationType;
 import com.team5.auction.notification.dto.NotificationResponse;
 import com.team5.auction.notification.exception.NotificationErrorCode;
 import com.team5.auction.notification.service.NotificationService;
+import com.team5.auction.notification.stream.NotificationStream;
 import com.team5.auction.user.domain.Role;
 
-/** 알림 API: 토큰의 회원으로 조회·읽음 처리, 기본 정렬, 에러 응답 */
+/** 알림 API: 토큰의 회원으로 조회·읽음 처리·실시간 구독, 기본 정렬, 에러 응답 */
 @WebMvcTest(NotificationController.class)
 @Import({SecurityConfig.class, SecurityErrorHandler.class, JwtTokenProvider.class})
 @TestPropertySource(properties = {
@@ -51,6 +55,8 @@ class NotificationControllerTest {
 	private JwtTokenProvider jwtTokenProvider;
 	@MockitoBean
 	private NotificationService notificationService;
+	@MockitoBean
+	private NotificationStream notificationStream;
 
 	@Test
 	void 내_알림_목록을_최신순_20개로_조회한다() throws Exception {
@@ -98,6 +104,32 @@ class NotificationControllerTest {
 		mockMvc.perform(patch("/api/notifications/{id}/read", 99L).header(HttpHeaders.AUTHORIZATION, bearer()))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.error.code").value("NOTIFICATION_NOT_FOUND"));
+	}
+
+	@Test
+	void 실시간_구독은_토큰의_회원으로_연결하고_연결이_끝날_때도_401이_나지_않는다() throws Exception {
+		SseEmitter emitter = new SseEmitter();
+		given(notificationStream.subscribe(USER_ID)).willReturn(emitter);
+
+		MvcResult result = mockMvc.perform(get("/api/notifications/stream")
+				.accept(MediaType.TEXT_EVENT_STREAM)
+				.header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(request().asyncStarted())
+			.andReturn();
+
+		// 연결이 끝나면 스프링이 ASYNC 디스패치로 요청을 한 번 더 태운다. 이때 토큰 필터는 다시 돌지 않는다
+		emitter.complete();
+
+		mockMvc.perform(asyncDispatch(result))
+			.andExpect(status().isOk());
+	}
+
+	@Test
+	void 토큰_없이_실시간_구독하면_401() throws Exception {
+		mockMvc.perform(get("/api/notifications/stream").accept(MediaType.TEXT_EVENT_STREAM))
+			.andExpect(status().isUnauthorized());
+
+		then(notificationStream).shouldHaveNoInteractions();
 	}
 
 	private String bearer() {

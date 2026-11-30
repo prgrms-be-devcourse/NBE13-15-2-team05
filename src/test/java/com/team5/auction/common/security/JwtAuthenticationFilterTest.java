@@ -16,7 +16,7 @@ class JwtAuthenticationFilterTest {
 
     private static final String SECRET = "test-secret-key-must-be-at-least-32-bytes-long";
 
-    private final JwtTokenProvider provider = new JwtTokenProvider(SECRET, 3600);
+    private final JwtTokenProvider provider = new JwtTokenProvider(SECRET, 3600, 1_209_600);
     private final JwtAuthenticationFilter filter = new JwtAuthenticationFilter(provider);
 
     @AfterEach

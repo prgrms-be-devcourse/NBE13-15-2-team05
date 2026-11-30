@@ -7,7 +7,10 @@ public record LoginResponse(
 
         long expiresIn
 ) {
-    public static LoginResponse of(String accessToken, long expiresIn){
-        return new LoginResponse(accessToken, "Bearer", expiresIn);
+    public static LoginResponse from(TokenResponse tokenResponse){
+        return new LoginResponse(
+                tokenResponse.accessToken(),
+                "Bearer",
+                tokenResponse.accessExpiresIn());
     }
 }
