@@ -191,7 +191,7 @@ class AuthControllerTest {
     // ===== 로그아웃 =====
 
     @Test
-    void 로그아웃하면_204_본문_없이_refresh_쿠키를_지운다() throws Exception {
+    void 로그아웃하면_쿠키의_refresh_토큰을_서비스에_넘기고_204로_쿠키를_지운다() throws Exception {
         // 액세스 토큰 없이도(만료된 상태에서도) 호출할 수 있어야 합니다.
         mockMvc.perform(post("/api/auth/logout")
                         .cookie(new Cookie(CookieAuthWriter.REFRESH, "refresh-token")))
@@ -202,5 +202,17 @@ class AuthControllerTest {
                         containsString("Max-Age=0"),
                         // 이름·Path가 저장된 쿠키와 같아야 브라우저가 지웁니다.
                         containsString("Path=/api/auth"))));
+
+        // 서버(Redis)에서도 폐기하도록 쿠키 값이 서비스로 전달되어야 합니다.
+        then(authService).should().logout("refresh-token");
+    }
+
+    @Test
+    void 쿠키가_없어도_로그아웃은_204이고_삭제_쿠키를_보낸다() throws Exception {
+        mockMvc.perform(post("/api/auth/logout"))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+
+        then(authService).should().logout(null);
     }
 }

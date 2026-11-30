@@ -4,12 +4,13 @@ import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.common.exception.CommonErrorCode;
 import com.team5.auction.common.security.JwtTokenProvider;
 import com.team5.auction.common.security.LoginUser;
+import com.team5.auction.common.security.RefreshTokenStore;
 import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.domain.User;
-import com.team5.auction.user.dto.TokenResponse;
 import com.team5.auction.user.dto.LoginRequest;
 import com.team5.auction.user.dto.SignupRequest;
 import com.team5.auction.user.dto.SignupResponse;
+import com.team5.auction.user.dto.TokenResponse;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -43,6 +44,9 @@ class AuthServiceTest {
     @Mock
     private JwtTokenProvider jwtTokenProvider;
 
+    @Mock
+    private RefreshTokenStore refreshTokenStore;
+
     @InjectMocks
     private AuthService authService;
 
@@ -59,6 +63,13 @@ class AuthServiceTest {
         given(jwtTokenProvider.createAccessToken(new LoginUser(USER_ID, role))).willReturn(access);
         given(jwtTokenProvider.createRefreshToken(USER_ID)).willReturn(refresh);
         given(jwtTokenProvider.getAccessSeconds()).willReturn(1800L);
+    }
+
+    /** 새 토큰을 하나도 발급·저장하지 않았는지 확인합니다. */
+    private void thenNoTokenIssued() {
+        then(jwtTokenProvider).should(never()).createAccessToken(any());
+        then(jwtTokenProvider).should(never()).createRefreshToken(any());
+        then(refreshTokenStore).should(never()).save(any(), any());
     }
 
     // ===== 회원가입 =====
@@ -121,7 +132,7 @@ class AuthServiceTest {
     private final LoginRequest loginRequest = new LoginRequest("user@test.com", "password123");
 
     @Test
-    void 로그인에_성공하면_DB의_id와_role로_액세스와_refresh_토큰을_함께_발급한다() {
+    void 로그인에_성공하면_DB의_id와_role로_토큰을_발급하고_refresh를_Redis에_저장한다() {
         given(userRepository.findByEmail("user@test.com")).willReturn(Optional.of(storedUser(Role.ADMIN)));
         given(passwordEncoder.matches("password123", "{bcrypt}encoded")).willReturn(true);
         givenTokensIssuedFor(Role.ADMIN, "access-token", "refresh-token");
@@ -131,6 +142,7 @@ class AuthServiceTest {
         assertThat(tokens.accessToken()).isEqualTo("access-token");
         assertThat(tokens.refreshToken()).isEqualTo("refresh-token");
         assertThat(tokens.accessExpiresIn()).isEqualTo(1800L);
+        then(refreshTokenStore).should().save("refresh-token", USER_ID);
     }
 
     @Test
@@ -138,8 +150,7 @@ class AuthServiceTest {
         given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
 
         assertErrorCode(() -> authService.login(loginRequest), UserErrorCode.LOGIN_FAILED);
-        then(jwtTokenProvider).should(never()).createAccessToken(any());
-        then(jwtTokenProvider).should(never()).createRefreshToken(any());
+        thenNoTokenIssued();
     }
 
     @Test
@@ -148,7 +159,7 @@ class AuthServiceTest {
         given(passwordEncoder.matches("password123", "{bcrypt}encoded")).willReturn(false);
 
         assertErrorCode(() -> authService.login(loginRequest), UserErrorCode.LOGIN_FAILED);
-        then(jwtTokenProvider).should(never()).createRefreshToken(any());
+        thenNoTokenIssued();
     }
 
     @Test
@@ -163,9 +174,9 @@ class AuthServiceTest {
     // ===== 재발급 =====
 
     @Test
-    void 재발급하면_DB의_현재_role로_새_액세스와_refresh_토큰을_발급한다() {
-        // 토큰을 받은 뒤 운영자로 바뀌었다고 가정: 재발급 결과는 DB의 현재 role(ADMIN)을 따른다.
+    void 재발급하면_이전_토큰을_소비하고_DB의_현재_role로_새_토큰을_발급해_저장한다() {
         given(jwtTokenProvider.parseRefresh("old-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("old-refresh")).willReturn(Optional.of(USER_ID));
         given(userRepository.findById(USER_ID)).willReturn(Optional.of(storedUser(Role.ADMIN)));
         givenTokensIssuedFor(Role.ADMIN, "new-access", "new-refresh");
 
@@ -173,17 +184,19 @@ class AuthServiceTest {
 
         assertThat(tokens.accessToken()).isEqualTo("new-access");
         assertThat(tokens.refreshToken()).isEqualTo("new-refresh");
-        assertThat(tokens.accessExpiresIn()).isEqualTo(1800L);
+        then(refreshTokenStore).should().consume("old-refresh");      // 이전 토큰 폐기 (회전)
+        then(refreshTokenStore).should().save("new-refresh", USER_ID); // 새 토큰 저장
     }
 
     @Test
-    void refresh_토큰이_유효하지_않으면_REFRESH_TOKEN_INVALID_회원을_조회하지_않는다() {
+    void 서명이_잘못된_토큰은_Redis를_조회하지_않고_REFRESH_TOKEN_INVALID() {
         // 위조·만료·액세스 토큰 입력 등 provider가 거절하는 모든 경우
         given(jwtTokenProvider.parseRefresh("bad-token"))
                 .willThrow(new BusinessException(CommonErrorCode.UNAUTHORIZED));
 
         assertErrorCode(() -> authService.reissue("bad-token"), UserErrorCode.REFRESH_TOKEN_INVALID);
-        then(userRepository).should(never()).findById(any());
+        then(refreshTokenStore).should(never()).consume(any());
+        thenNoTokenIssued();
     }
 
     @Test
@@ -193,16 +206,55 @@ class AuthServiceTest {
                 .willThrow(new BusinessException(CommonErrorCode.UNAUTHORIZED));
 
         assertErrorCode(() -> authService.reissue(null), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(refreshTokenStore).should(never()).consume(any());
+    }
+
+    @Test
+    void Redis에_없는_토큰이면_REFRESH_TOKEN_INVALID_새_토큰을_발급하지_않는다() {
+        // 이미 재발급에 쓴 토큰, 로그아웃한 토큰, TTL이 지난 토큰
+        given(jwtTokenProvider.parseRefresh("used-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("used-refresh")).willReturn(Optional.empty());
+
+        assertErrorCode(() -> authService.reissue("used-refresh"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(userRepository).should(never()).findById(any());
+        thenNoTokenIssued();
+    }
+
+    @Test
+    void 토큰의_회원과_Redis에_저장된_회원이_다르면_REFRESH_TOKEN_INVALID() {
+        given(jwtTokenProvider.parseRefresh("old-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("old-refresh")).willReturn(Optional.of(99L));
+
+        assertErrorCode(() -> authService.reissue("old-refresh"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(userRepository).should(never()).findById(any());
+        thenNoTokenIssued();
     }
 
     @Test
     void 토큰_발급_후_회원이_없어졌으면_REFRESH_TOKEN_INVALID_토큰을_발급하지_않는다() {
         given(jwtTokenProvider.parseRefresh("old-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("old-refresh")).willReturn(Optional.of(USER_ID));
         given(userRepository.findById(USER_ID)).willReturn(Optional.empty());
 
         assertErrorCode(() -> authService.reissue("old-refresh"), UserErrorCode.REFRESH_TOKEN_INVALID);
-        then(jwtTokenProvider).should(never()).createAccessToken(any());
-        then(jwtTokenProvider).should(never()).createRefreshToken(any());
+        thenNoTokenIssued();
+    }
+
+    // ===== 로그아웃 =====
+
+    @Test
+    void 로그아웃하면_Redis에서_refresh_토큰을_지운다() {
+        authService.logout("refresh-token");
+
+        then(refreshTokenStore).should().delete("refresh-token");
+    }
+
+    @Test
+    void 쿠키가_없어도_로그아웃은_예외_없이_끝난다() {
+        // 빈 값 처리는 RefreshTokenStore.delete()가 담당합니다.
+        assertThatCode(() -> authService.logout(null)).doesNotThrowAnyException();
+
+        then(refreshTokenStore).should().delete(null);
     }
 
     private void assertErrorCode(ThrowingCallable call, UserErrorCode expected) {
