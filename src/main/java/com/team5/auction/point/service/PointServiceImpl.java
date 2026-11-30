@@ -12,9 +12,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.team5.auction.common.config.AuctionPolicyProperties;
 import com.team5.auction.common.entity.RefType;
+import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.point.domain.BalanceHistory;
 import com.team5.auction.point.domain.BalanceHistoryType;
+import com.team5.auction.point.exception.PointErrorCode;
 import com.team5.auction.point.repository.BalanceHistoryRepository;
 import com.team5.auction.user.domain.User;
 
@@ -27,11 +30,18 @@ public class PointServiceImpl implements PointService {
 
 	private final BalanceHistoryRepository balanceHistoryRepository;
 	private final EntityManager entityManager;
+	private final AuctionPolicyProperties properties;
 
 	@Override
 	@Transactional
 	public void charge(Long userId, long amount) {
-		throw new UnsupportedOperationException("TODO(포인트)");
+		// 0 이하거나 1화 상한을 넘으면 거절 잘못된 요청이면 유저를 잠그지 않기 (R-23)
+		if (amount <=0 || amount > properties.point().maxChargeAmount()) {
+			throw new BusinessException(PointErrorCode.CHARGE_AMOUNT_INVALID);
+		}
+		User user = lockUser(userId);
+		user.charge(amount);
+		saveHistory(user, BalanceHistoryType.CHARGE, amount, null,null );
 	}
 
 	@Override
