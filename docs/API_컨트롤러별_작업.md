@@ -1,6 +1,6 @@
 # API 컨트롤러별 작업 (5팀)
 
-> 기준: [프로젝트_기술서.md](프로젝트_기술서.md) 8장 API 31개, [모듈_계약서.md](모듈_계약서.md)
+> 기준: [프로젝트_기술서.md](프로젝트_기술서.md) 8장 API 31개 (심화·보강 16개는 이 문서 8장), [모듈_계약서.md](모듈_계약서.md)
 > 컨트롤러 하나를 작업 하나로 봅니다. 카드 하나만 읽고 바로 시작할 수 있게 정리했습니다.
 > 요청·응답 필드는 **초안**입니다. 담당자가 구현하면서 다듬되, 바꾼 내용은 Swagger에 반영합니다.
 
@@ -252,3 +252,104 @@ GitHub 이슈는 쓰지 않습니다. 작업 관리는 노션 WBS에서 하고, 
 | 리뷰 코멘트 | 앞에 `[필수]`(고쳐야 머지), `[제안]`(선택), `[질문]`을 붙입니다. |
 | 충돌 | 작성자가 최신 `dev`를 받아(`git pull origin dev`) 해결합니다. |
 | 계약 파일 | `PointService`, `TradeService`, `FeeCalculator`, `BidUnitPolicy`, 이벤트 record의 시그니처를 바꾸면 영향받는 담당자를 리뷰어로 지정합니다. |
+
+---
+
+## 8. 심화·보강 (12/1 ~ 12/4)
+
+> 규칙은 [기술서 7장](프로젝트_기술서.md) R-70~R-135, 연결 지점은 [모듈 계약서 9장](모듈_계약서.md), 에러코드는 계약서 1.3 "심화 에러코드"를 봅니다.
+> 요청·응답은 초안입니다. 담당자가 확정하고 Swagger에 반영합니다. **12/4(금) 코드 마감**입니다.
+
+### 할당표
+
+| # | 컨트롤러 | 새 API | 기존 API 수정 | 담당 |
+| --- | --- | --- | --- | --- |
+| C1 | `AuthController` | 2 (중복 확인) | 로그인·재발급에 탈퇴 회원 거절 | 우승명 |
+| C2 | `UserController` | 1 (탈퇴) | | 우승명 |
+| C4 | `PointController` | | 내역 유형 필터 | 김상중 |
+| C5·C6 | `CategoryController`, `AdminCategoryController` | | 목록 트리, 등록에 `parentId` | 김상중 |
+| C16 | `AdminStatsController` (신규) | 1 | | 김상중 |
+| C7·C8 | `AuctionController`, `AdminAuctionController` | 1 (운영자 목록) | 목록 검색어, 등록·수정에 이미지·카테고리 검증 | 이상훈 |
+| C13 | `ImageController` (신규) | 1 | | 이상훈 |
+| C14 | `AutoBidController` (신규) | 3 | | 유승민 |
+| C3 | `NotificationController` | 2 (삭제, 전체 읽음) | 목록 유형 필터 | 유승민 |
+| C15 | `ChatController` (신규) | 4 | | 한다솔 |
+| C12 | `AdminTradeController` | 1 (거래 목록) | | 한다솔 |
+| | **합계** | **16** | **5** | |
+
+### C1·C2 회원 — 우승명
+
+| Method | URI | 권한 | 요청 | 응답 | 에러 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/auth/check-email` | 전체 | `email` | `{ available }` | `INVALID_INPUT` |
+| GET | `/api/auth/check-nickname` | 전체 | `nickname` | `{ available }` | `INVALID_INPUT` |
+| POST | `/api/users/me/withdraw` | USER | `password` | 204 + 리프레시 토큰 쿠키 삭제 | `PASSWORD_MISMATCH`, `WITHDRAW_LOCKED_POINT`, `WITHDRAW_ACTIVE_AUCTION`, `WITHDRAW_ONGOING_TRADE` |
+
+- 중복 확인의 형식 검증은 가입 DTO와 같게 둡니다(R-70).
+- 로그인한 사용자가 자기 현재 닉네임을 넣으면 `available: true`예요(R-72). 그래서 이 API는 로그인 사용자를 선택적으로 받습니다.
+- 탈퇴 순서는 계약서 9.1을 따릅니다.
+- 로그인과 재발급에서는 탈퇴 회원이면 `USER_WITHDRAWN`을 응답합니다(R-78).
+- **먼저**: `User.displayName()`, `UserWithdrawnEvent`를 **12/2 오전**까지 머지합니다. 모두 응답에서 씁니다.
+
+### C4·C5·C6·C16 포인트·카테고리 — 김상중
+
+| Method | URI | 권한 | 요청 | 응답 | 에러 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/users/me/balance-histories` | USER | `type?`, `page`, `size` | 기존과 같음 | |
+| GET | `/api/categories` | 전체 | | `[ { id, name, children: [ { id, name } ] } ]` | |
+| POST | `/api/admin/categories` | ADMIN | `name`, `parentId?` | 201 `{ id, name, parentId }` | `CATEGORY_NOT_FOUND`(부모), `CATEGORY_NAME_DUPLICATED`, `CATEGORY_DEPTH_EXCEEDED`, `CATEGORY_HAS_AUCTIONS` |
+| DELETE | `/api/admin/categories/{id}` | ADMIN | | 200 | 기존 + `CATEGORY_HAS_CHILDREN` |
+| GET | `/api/admin/stats` | ADMIN | `from`, `to` (날짜) | `{ tradeCount, tradeAmount, feeRevenue, canceledCount, daily: [ { date, tradeCount, tradeAmount, feeRevenue } ] }` | `STATS_PERIOD_INVALID` |
+
+- 이름 중복은 같은 부모 안에서만 봅니다(R-94). unique 제약을 바꾸는 것이라 머지 후 로컬 DB 초기화를 공지합니다(계약서 9.9).
+- 통계 기준 시각: 거래 건수·거래액은 `tradedAt`, 수수료 매출은 `confirmedAt`입니다(R-135).
+- **먼저**: 12/2 오전까지 머지합니다.
+  - `tryLockForBid`: 유승민이 기다려요.
+  - `getLeafOrThrow`, `getSelfAndChildIds`: 이상훈이 기다려요.
+  - `WithdrawalChecker`: 우승명이 기다려요.
+
+### C7·C8·C13 경매·이미지 — 이상훈
+
+| Method | URI | 권한 | 요청 | 응답 | 에러 |
+| --- | --- | --- | --- | --- | --- |
+| POST | `/api/images` | USER | multipart `file` | 201 `{ imageId, url }` | `IMAGE_EMPTY`, `IMAGE_TYPE_INVALID`, `IMAGE_TOO_LARGE` |
+| GET | `/api/auctions` | 전체 | 기존 + `keyword?` | 기존과 같음 | `SEARCH_KEYWORD_INVALID` |
+| GET | `/api/admin/auctions` | ADMIN | `status?`, `keyword?`, `page`, `size` | Page 목록 + `sellerNickname` | |
+
+- 경매 등록·수정의 `imageUrls`가 업로드 이미지면, 업로더 본인인지 확인하고 연결 표시를 합니다(R-83, `IMAGE_NOT_OWNER`).
+- 경매 카테고리 검증은 `getLeafOrThrow`로 바꿉니다(R-91). 목록의 카테고리 조건은 `getSelfAndChildIds`로 바꿉니다(R-92).
+- 업로드 한도를 설정합니다.
+  - `spring.servlet.multipart.max-file-size: 5MB`
+  - 한도를 넘었을 때 나는 예외(`MaxUploadSizeExceededException`)는 `IMAGE_TOO_LARGE`로 바꿉니다.
+- 업로드 파일 응답: 정적 경로(`/images/**`)로 서빙하고, 이 경로는 보안 설정에서 열어 둡니다.
+- 정리 스케줄러: 하루 한 번 돌며 미첨부 이미지와 수정에서 빠진 이미지를 지웁니다(R-84).
+- **먼저**: `hasActiveAuctionAsSeller`를 12/2 오전까지 머지합니다.
+
+### C14·C3 자동입찰·알림 — 유승민
+
+| Method | URI | 권한 | 요청 | 응답 | 에러 |
+| --- | --- | --- | --- | --- | --- |
+| POST | `/api/auctions/{id}/auto-bid` | USER | `maxAmount` | 201 `{ maxAmount, status, bid? }` (R-103으로 바로 입찰했으면 입찰 결과 ③) | `AUTO_BID_AMOUNT_INVALID`, `AUTO_BID_ALREADY_EXISTS`, `SELF_BID_NOT_ALLOWED`, `ADDRESS_REQUIRED`, `AUCTION_CLOSED`, `BALANCE_INSUFFICIENT`, `BID_CONFLICT` |
+| GET | `/api/auctions/{id}/auto-bid` | USER | | `{ maxAmount, status, createdAt }` | `AUTO_BID_NOT_FOUND` |
+| DELETE | `/api/auctions/{id}/auto-bid` | USER | | 204 | `AUTO_BID_NOT_FOUND` |
+| GET | `/api/notifications` | USER | 기존 + `type?` | 기존과 같음 | |
+| DELETE | `/api/notifications/{id}` | USER | | 204 | `NOTIFICATION_NOT_FOUND` |
+| PATCH | `/api/notifications/read-all` | USER | | `{ updatedCount }` | |
+
+- 운영자 입찰 내역(C10) 응답에 `auto`를 추가합니다(R-106).
+- **먼저**: `UserStreamSender`와 `AUTO_BID_FAILED` 타입을 12/2 오전까지 머지합니다.
+
+### C15·C12 채팅·운영자 거래 — 한다솔
+
+| Method | URI | 권한 | 요청 | 응답 | 에러 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/api/chats` | USER | | `[ { tradeId, auctionTitle, counterpartNickname, lastMessage, lastMessageAt, unreadCount, writable } ]` | |
+| GET | `/api/trades/{id}/chat/messages` | 당사자, ADMIN | `before?`(메시지 id), `size` | `{ messages: [ { id, senderId, mine, content, sentAt } ], hasMore }` (오래된 순) | `TRADE_NOT_FOUND`, `CHAT_NOT_PARTICIPANT` |
+| POST | `/api/trades/{id}/chat/messages` | 당사자 | `content` | 201 메시지 한 건 | `TRADE_NOT_FOUND`, `CHAT_NOT_PARTICIPANT`, `CHAT_CLOSED`, `CHAT_MESSAGE_INVALID` |
+| PATCH | `/api/trades/{id}/chat/read` | 당사자 | `lastMessageId` | 204 | `TRADE_NOT_FOUND`, `CHAT_NOT_PARTICIPANT` |
+| GET | `/api/admin/trades` | ADMIN | `status?`, `page`, `size` | Page `{ tradeId, auctionId, auctionTitle, buyerNickname, sellerNickname, price, status, tradedAt }` | |
+
+- 운영자는 메시지 조회만 할 수 있어요. 운영자가 조회해도 읽음 위치는 바뀌지 않습니다(R-121).
+- 실시간 전송: 저장이 커밋된 뒤 `UserStreamSender.send(상대 id, "chat", 메시지)`를 호출합니다(계약서 9.7).
+- 거래 목록·상세에 `unreadCount`를 붙이면 프론트에서 바로 보여줄 수 있습니다(선택).
+- **먼저**: `hasOngoingTradeAsSeller`를 12/2 오전까지 머지합니다.
