@@ -1,10 +1,13 @@
-package com.team5.auction.trade.domain;
+package com.team5.auction.chat.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.BeanUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.team5.auction.trade.domain.Trade;
+import com.team5.auction.trade.domain.TradeStatus;
 import com.team5.auction.user.domain.User;
 
 class ChatRoomTest {
@@ -46,7 +49,7 @@ class ChatRoomTest {
 	}
 
 	private Trade trade(TradeStatus status) {
-		Trade trade = new Trade();
+		Trade trade = BeanUtils.instantiateClass(Trade.class);
 		ReflectionTestUtils.setField(trade, "buyer", user(BUYER));
 		ReflectionTestUtils.setField(trade, "seller", user(SELLER));
 		ReflectionTestUtils.setField(trade, "status", status);

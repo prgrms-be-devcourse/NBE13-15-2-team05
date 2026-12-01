@@ -268,13 +268,13 @@ GitHub 이슈는 쓰지 않습니다. 작업 관리는 노션 WBS에서 하고, 
 | C2 | `UserController` | | 내 정보 수정에 탈퇴 회원 거절, 예약 닉네임 거절 | 우승명 |
 | C4 | `PointController` | | 내역 유형 필터 | 김상중 |
 | C5·C6 | `CategoryController`, `AdminCategoryController` | | 목록 트리, 등록에 `parentId`, 수정 중복 범위, 삭제에 하위 확인 | 김상중 |
-| C16 | `AdminStatsController` (신규) | 1 | | 김상중 |
+| C16 | `AdminStatsController` (신규, `stats`) | 1 | | 김상중 |
 | C7·C8 | `AuctionController`, `AdminAuctionController` | 1 (운영자 목록) | 목록 검색어, 등록·수정에 이미지·카테고리 검증, 상세 판매자 표시 이름 | 이상훈 |
-| C13 | `ImageController` (신규) | 1 | | 이상훈 |
+| C13 | `ImageController` (신규, `image`) | 1 | | 이상훈 |
 | C14 | `AutoBidController` (신규) | 3 | | 유승민 |
 | C9·C10 | `BidController`, `AdminBidController` | | 입찰·즉시구매 응답 `highest`, 운영자 내역 `auto` | 유승민 |
 | C3 | `NotificationController` | 2 (삭제, 전체 읽음) | 목록 유형 필터 | 유승민 |
-| C15 | `ChatController` (신규) | 4 | | 한다솔 |
+| C15 | `ChatController` (신규, `chat`) | 4 | | 한다솔 |
 | C12 | `AdminTradeController` | 1 (거래 목록) | | 한다솔 |
 | | **합계** | **16** | **13** | |
 
@@ -369,7 +369,7 @@ GitHub 이슈는 쓰지 않습니다. 작업 관리는 노션 WBS에서 하고, 
 
 - 운영자는 메시지 조회만 할 수 있어요. 운영자가 조회해도 읽음 위치는 바뀌지 않습니다(R-121).
 - 실시간 전송: 저장이 커밋된 뒤 `UserStreamSender.send(상대 id, "chat", 메시지)`를 호출합니다(계약서 9.7).
-- 채팅방은 `createTrade`에서 만들고, 기능 전 거래처럼 방이 없으면 첫 조회·전송 때 만듭니다(계약서 9.7).
+- 코드는 `chat` 패키지에 둡니다(계약서 1.1). 채팅방은 `TradeCreatedEvent`를 받아 만들고, 기능 전 거래처럼 방이 없으면 첫 조회·전송 때 만듭니다(계약서 9.7). `trade`에서 `chat`을 직접 부르지 않습니다.
 - 메시지 전송에서 탈퇴 회원이면 `USER_WITHDRAWN`입니다(R-78).
 - 거래 상세의 상대 닉네임(`TradeDetailResponse`)을 `displayName()`으로 바꿉니다(R-79).
 - 운영자 통계용 `TradeService.getStats(from, to)`를 제공합니다(계약서 9.10, 김상중이 사용).

@@ -1,8 +1,10 @@
-package com.team5.auction.trade.domain;
+package com.team5.auction.chat.domain;
 
 import org.jspecify.annotations.Nullable;
 
 import com.team5.auction.common.entity.BaseEntity;
+import com.team5.auction.trade.domain.Trade;
+import com.team5.auction.trade.domain.TradeStatus;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -36,7 +38,7 @@ public class ChatRoom extends BaseEntity {
 
 	private @Nullable Long sellerLastReadMessageId;
 
-	/** createTrade 안에서 같은 트랜잭션으로 만든다 (계약서 9.7) */
+	/** TradeCreatedEvent를 받아 만들고, 방이 없는 기존 거래는 첫 조회 때 만든다 (계약서 9.7) */
 	public static ChatRoom create(Trade trade) {
 		ChatRoom room = new ChatRoom();
 		room.trade = trade;

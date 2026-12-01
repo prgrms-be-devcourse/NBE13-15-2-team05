@@ -1,4 +1,4 @@
-package com.team5.auction.auction.domain;
+package com.team5.auction.image.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.team5.auction.auction.exception.AuctionErrorCode;
+import com.team5.auction.image.exception.ImageErrorCode;
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.user.domain.User;
 
@@ -50,7 +50,7 @@ class UploadedImageTest {
 		assertThatThrownBy(() -> image.attachTo(11L))
 				.isInstanceOf(BusinessException.class)
 				.extracting(e -> ((BusinessException) e).getErrorCode())
-				.isEqualTo(AuctionErrorCode.IMAGE_ALREADY_ATTACHED);
+				.isEqualTo(ImageErrorCode.IMAGE_ALREADY_ATTACHED);
 	}
 
 	private UploadedImage image() {
