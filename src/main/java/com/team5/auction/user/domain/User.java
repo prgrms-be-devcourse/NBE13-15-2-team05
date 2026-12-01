@@ -73,6 +73,9 @@ public class User extends BaseEntity {
 	/** 탈퇴 회원 표시 이름 (R-79) */
 	public static final String WITHDRAWN_DISPLAY_NAME = "탈퇴한 회원";
 
+	/** 탈퇴 익명화 접두어 (R-76). 가입·수정·중복 확인에서 이 접두어로 시작하는 닉네임은 받지 않는다 */
+	public static final String WITHDRAWN_PREFIX = "withdrawn_";
+
 	public boolean hasAddress() {
 		return address != null;
 	}
@@ -131,8 +134,8 @@ public class User extends BaseEntity {
 		}
 		this.status = UserStatus.WITHDRAWN;
 		this.withdrawnAt = now;
-		this.email = "withdrawn_" + id;
-		this.nickname = "withdrawn_" + id;
+		this.email = WITHDRAWN_PREFIX + id;
+		this.nickname = WITHDRAWN_PREFIX + id;
 		this.phone = null;
 		this.address = null;
 	}

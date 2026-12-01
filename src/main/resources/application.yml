@@ -56,3 +56,10 @@ auction:
     auto-confirm-days: 7      # 송장 입력 후 자동 구매확정
   point:
     max-charge-amount: 1000000
+  image:                      # (심화) 이미지 업로드
+    max-file-size: 5MB        # spring.servlet.multipart.max-file-size와 같게 맞춘다
+    allowed-types: [image/jpeg, image/png, image/webp]
+    orphan-hours: 24          # 업로드 후 이 시간 안에 경매에 안 붙으면 삭제
+    storage-path: ./uploads   # 로컬 저장 위치
+  chat:                       # (심화)
+    max-message-length: 1000
