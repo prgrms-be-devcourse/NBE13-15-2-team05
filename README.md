@@ -8,7 +8,7 @@
 
 ## 기술 스택
 
-Java 21 · Spring Boot 4.2 · Spring Data JPA · MySQL 8.4 · Spring Security · springdoc · Testcontainers
+Java 21 · Spring Boot 4.2 · Spring Data JPA · MySQL 8.4 · Redis 7.4 · Spring Security · springdoc · Testcontainers
 
 ## 실행
 
@@ -18,7 +18,8 @@ Java 21 · Spring Boot 4.2 · Spring Data JPA · MySQL 8.4 · Spring Security ·
 ./gradlew bootRun
 ```
 
-- `compose.yaml`의 MySQL을 Spring Boot가 자동으로 띄우고 연결합니다. DB 툴 접속은 `localhost:13306`, 계정 `auction` / `auction`.
+- `compose.yaml`의 MySQL과 Redis를 Spring Boot가 자동으로 띄우고 연결합니다. DB 툴 접속은 `localhost:13306`, 계정 `auction` / `auction`. Redis는 `localhost:16379`(리프레시 토큰 저장).
+- compose 없이 띄우는 환경(배포 등)에서는 환경 변수로 접속 정보를 넣습니다: `REDIS_HOST`, `REDIS_PORT`(기본 `localhost:16379`), `JWT_SECRET`.
 - Swagger UI: http://localhost:8080/swagger-ui.html
 
 ## 테스트
@@ -27,7 +28,7 @@ Java 21 · Spring Boot 4.2 · Spring Data JPA · MySQL 8.4 · Spring Security ·
 ./gradlew test
 ```
 
-Testcontainers가 MySQL 컨테이너를 띄우므로 Docker가 실행 중이어야 합니다.
+Testcontainers가 MySQL·Redis 컨테이너를 띄우므로 Docker가 실행 중이어야 합니다.
 
 ## 패키지 구조
 

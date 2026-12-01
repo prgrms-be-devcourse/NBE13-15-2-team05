@@ -1,0 +1,266 @@
+package com.team5.auction.user.service;
+
+import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.common.exception.CommonErrorCode;
+import com.team5.auction.common.security.JwtTokenProvider;
+import com.team5.auction.common.security.LoginUser;
+import com.team5.auction.common.security.RefreshTokenStore;
+import com.team5.auction.user.domain.Role;
+import com.team5.auction.user.domain.User;
+import com.team5.auction.user.dto.LoginRequest;
+import com.team5.auction.user.dto.SignupRequest;
+import com.team5.auction.user.dto.SignupResponse;
+import com.team5.auction.user.dto.TokenResponse;
+import com.team5.auction.user.exception.UserErrorCode;
+import com.team5.auction.user.repository.UserRepository;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.BDDMockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class AuthServiceTest {
+
+    private static final Long USER_ID = 7L;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private JwtTokenProvider jwtTokenProvider;
+
+    @Mock
+    private RefreshTokenStore refreshTokenStore;
+
+    @InjectMocks
+    private AuthService authService;
+
+    /** DB에 저장된 회원을 흉내. id와 role은 DB 값이라고 가정하고 직접 넣습니다. */
+    private User storedUser(Role role) {
+        User user = User.createUser("user@test.com", "{bcrypt}encoded", "경매왕", "010-1234-5678");
+        ReflectionTestUtils.setField(user, "id", USER_ID);
+        ReflectionTestUtils.setField(user, "role", role);
+        return user;
+    }
+
+    /** provider가 토큰 두 개와 만료 시간을 돌려주도록 설정합니다. */
+    private void givenTokensIssuedFor(Role role, String access, String refresh) {
+        given(jwtTokenProvider.createAccessToken(new LoginUser(USER_ID, role))).willReturn(access);
+        given(jwtTokenProvider.createRefreshToken(USER_ID)).willReturn(refresh);
+        given(jwtTokenProvider.getAccessSeconds()).willReturn(1800L);
+    }
+
+    /** 새 토큰을 하나도 발급·저장하지 않았는지 확인합니다. */
+    private void thenNoTokenIssued() {
+        then(jwtTokenProvider).should(never()).createAccessToken(any());
+        then(jwtTokenProvider).should(never()).createRefreshToken(any());
+        then(refreshTokenStore).should(never()).save(any(), any());
+    }
+
+    // ===== 회원가입 =====
+
+    private final SignupRequest signupRequest =
+            new SignupRequest("user@test.com", "password123", "경매왕", "010-1234-5678");
+
+    @Test
+    void 가입하면_USER_잔액0_배송지없음으로_암호화된_비밀번호와_함께_저장된다() {
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
+        given(userRepository.findByNickname("경매왕")).willReturn(Optional.empty());
+        given(passwordEncoder.encode("password123")).willReturn("{bcrypt}encoded");
+        given(userRepository.save(any(User.class))).willAnswer(invocation -> {
+            User saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 1L); // DB가 id를 붙여주는 것을 흉내
+            return saved;
+        });
+
+        SignupResponse response = authService.signup(signupRequest);
+
+        assertThat(response.userId()).isEqualTo(1L);
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        then(userRepository).should().save(captor.capture());
+        User saved = captor.getValue();
+        assertThat(saved.getPassword()).isEqualTo("{bcrypt}encoded");
+        assertThat(saved.getRole()).isEqualTo(Role.USER);
+        assertThat(saved.getAvailableBalance()).isZero();
+        assertThat(saved.hasAddress()).isFalse();
+    }
+
+    @Test
+    void 이메일이_중복이면_EMAIL_DUPLICATED_저장하지_않는다() {
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.of(storedUser(Role.USER)));
+
+        assertErrorCode(() -> authService.signup(signupRequest), UserErrorCode.EMAIL_DUPLICATED);
+        then(userRepository).should(never()).save(any());
+    }
+
+    @Test
+    void 닉네임이_중복이면_NICKNAME_DUPLICATED_저장하지_않는다() {
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
+        given(userRepository.findByNickname("경매왕")).willReturn(Optional.of(storedUser(Role.USER)));
+
+        assertErrorCode(() -> authService.signup(signupRequest), UserErrorCode.NICKNAME_DUPLICATED);
+        then(userRepository).should(never()).save(any());
+    }
+
+    @Test
+    void 동시_가입으로_유니크_제약에_걸리면_EMAIL_DUPLICATED() {
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
+        given(userRepository.findByNickname("경매왕")).willReturn(Optional.empty());
+        given(passwordEncoder.encode(any())).willReturn("{bcrypt}encoded");
+        given(userRepository.save(any(User.class))).willThrow(new DataIntegrityViolationException("duplicate"));
+
+        assertErrorCode(() -> authService.signup(signupRequest), UserErrorCode.EMAIL_DUPLICATED);
+    }
+
+    // ===== 로그인 =====
+
+    private final LoginRequest loginRequest = new LoginRequest("user@test.com", "password123");
+
+    @Test
+    void 로그인에_성공하면_DB의_id와_role로_토큰을_발급하고_refresh를_Redis에_저장한다() {
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.of(storedUser(Role.ADMIN)));
+        given(passwordEncoder.matches("password123", "{bcrypt}encoded")).willReturn(true);
+        givenTokensIssuedFor(Role.ADMIN, "access-token", "refresh-token");
+
+        TokenResponse tokens = authService.login(loginRequest);
+
+        assertThat(tokens.accessToken()).isEqualTo("access-token");
+        assertThat(tokens.refreshToken()).isEqualTo("refresh-token");
+        assertThat(tokens.accessExpiresIn()).isEqualTo(1800L);
+        then(refreshTokenStore).should().save("refresh-token", USER_ID);
+    }
+
+    @Test
+    void 이메일이_없으면_LOGIN_FAILED_토큰을_발급하지_않는다() {
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
+
+        assertErrorCode(() -> authService.login(loginRequest), UserErrorCode.LOGIN_FAILED);
+        thenNoTokenIssued();
+    }
+
+    @Test
+    void 비밀번호가_틀리면_LOGIN_FAILED_토큰을_발급하지_않는다() {
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.of(storedUser(Role.USER)));
+        given(passwordEncoder.matches("password123", "{bcrypt}encoded")).willReturn(false);
+
+        assertErrorCode(() -> authService.login(loginRequest), UserErrorCode.LOGIN_FAILED);
+        thenNoTokenIssued();
+    }
+
+    @Test
+    void 비밀번호가_72바이트를_넘으면_조회하지_않고_LOGIN_FAILED() {
+        String longPassword = "가".repeat(25); // 한글 25자 = UTF-8 75바이트
+
+        assertErrorCode(() -> authService.login(new LoginRequest("user@test.com", longPassword)),
+                UserErrorCode.LOGIN_FAILED);
+        then(userRepository).should(never()).findByEmail(any());
+    }
+
+    // ===== 재발급 =====
+
+    @Test
+    void 재발급하면_이전_토큰을_소비하고_DB의_현재_role로_새_토큰을_발급해_저장한다() {
+        given(jwtTokenProvider.parseRefresh("old-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("old-refresh")).willReturn(Optional.of(USER_ID));
+        given(userRepository.findById(USER_ID)).willReturn(Optional.of(storedUser(Role.ADMIN)));
+        givenTokensIssuedFor(Role.ADMIN, "new-access", "new-refresh");
+
+        TokenResponse tokens = authService.reissue("old-refresh");
+
+        assertThat(tokens.accessToken()).isEqualTo("new-access");
+        assertThat(tokens.refreshToken()).isEqualTo("new-refresh");
+        then(refreshTokenStore).should().consume("old-refresh");      // 이전 토큰 폐기 (회전)
+        then(refreshTokenStore).should().save("new-refresh", USER_ID); // 새 토큰 저장
+    }
+
+    @Test
+    void 서명이_잘못된_토큰은_Redis를_조회하지_않고_REFRESH_TOKEN_INVALID() {
+        // 위조·만료·액세스 토큰 입력 등 provider가 거절하는 모든 경우
+        given(jwtTokenProvider.parseRefresh("bad-token"))
+                .willThrow(new BusinessException(CommonErrorCode.UNAUTHORIZED));
+
+        assertErrorCode(() -> authService.reissue("bad-token"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(refreshTokenStore).should(never()).consume(any());
+        thenNoTokenIssued();
+    }
+
+    @Test
+    void refresh_쿠키가_없으면_REFRESH_TOKEN_INVALID() {
+        // 컨트롤러는 쿠키가 없으면 null을 넘깁니다. 실제 provider는 null을 UNAUTHORIZED로 거절합니다.
+        given(jwtTokenProvider.parseRefresh(null))
+                .willThrow(new BusinessException(CommonErrorCode.UNAUTHORIZED));
+
+        assertErrorCode(() -> authService.reissue(null), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(refreshTokenStore).should(never()).consume(any());
+    }
+
+    @Test
+    void Redis에_없는_토큰이면_REFRESH_TOKEN_INVALID_새_토큰을_발급하지_않는다() {
+        // 이미 재발급에 쓴 토큰, 로그아웃한 토큰, TTL이 지난 토큰
+        given(jwtTokenProvider.parseRefresh("used-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("used-refresh")).willReturn(Optional.empty());
+
+        assertErrorCode(() -> authService.reissue("used-refresh"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(userRepository).should(never()).findById(any());
+        thenNoTokenIssued();
+    }
+
+    @Test
+    void 토큰의_회원과_Redis에_저장된_회원이_다르면_REFRESH_TOKEN_INVALID() {
+        given(jwtTokenProvider.parseRefresh("old-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("old-refresh")).willReturn(Optional.of(99L));
+
+        assertErrorCode(() -> authService.reissue("old-refresh"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        then(userRepository).should(never()).findById(any());
+        thenNoTokenIssued();
+    }
+
+    @Test
+    void 토큰_발급_후_회원이_없어졌으면_REFRESH_TOKEN_INVALID_토큰을_발급하지_않는다() {
+        given(jwtTokenProvider.parseRefresh("old-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("old-refresh")).willReturn(Optional.of(USER_ID));
+        given(userRepository.findById(USER_ID)).willReturn(Optional.empty());
+
+        assertErrorCode(() -> authService.reissue("old-refresh"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        thenNoTokenIssued();
+    }
+
+    // ===== 로그아웃 =====
+
+    @Test
+    void 로그아웃하면_Redis에서_refresh_토큰을_지운다() {
+        authService.logout("refresh-token");
+
+        then(refreshTokenStore).should().delete("refresh-token");
+    }
+
+    @Test
+    void 쿠키가_없어도_로그아웃은_예외_없이_끝난다() {
+        // 빈 값 처리는 RefreshTokenStore.delete()가 담당합니다.
+        assertThatCode(() -> authService.logout(null)).doesNotThrowAnyException();
+
+        then(refreshTokenStore).should().delete(null);
+    }
+
+    private void assertErrorCode(ThrowingCallable call, UserErrorCode expected) {
+        assertThatThrownBy(call)
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(expected);
+    }
+}
