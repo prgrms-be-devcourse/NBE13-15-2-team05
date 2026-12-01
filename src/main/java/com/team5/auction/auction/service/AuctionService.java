@@ -78,6 +78,9 @@ public class AuctionService {
 
         User seller = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
+        if(seller.isWithdrawn()){       //탈퇴한 유저 검증
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+        }
         Category category = categoryRepository.findById(request.categoryId())
                 .orElseThrow(() -> new BusinessException(CategoryErrorCode.CATEGORY_NOT_FOUND));
 
@@ -143,6 +146,9 @@ public class AuctionService {
 
         if (!auction.isSeller(userId)) {
             throw new BusinessException(AuctionErrorCode.AUCTION_NOT_OWNER);
+        }
+        if(auction.getSeller().isWithdrawn()){       //탈퇴한 유저 검증
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
         }
         if (!auction.isEditable()) {
             throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);
