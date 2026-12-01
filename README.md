@@ -46,12 +46,11 @@ com.team5.auction
 
 도메인마다 `controller / service / repository / domain / dto / event / exception` 패키지를 둡니다.
 
-## 지금 상태 (뼈대)
+## 지금 상태
 
-- 엔티티 8개, Enum, Repository, 도메인별 에러코드는 만들어져 있습니다.
-- `UnsupportedOperationException("TODO(담당)")`이 있는 곳은 담당자가 구현합니다.
-  `grep -rn "TODO(" src/main` 으로 내 할 일을 찾을 수 있습니다.
-- JWT 필터는 자리만 있습니다. 구현 전까지 로그인이 필요한 API는 401을 응답합니다.
+- 기본 범위(기술서 10장) API와 스케줄러는 모두 구현했습니다. 가입 → 충전 → 등록 → 입찰 → 마감 → 송장 → 구매확정 → 정산 흐름을 실제 서버로 확인했습니다.
+- 심화는 실시간 현재가(`GET /api/auctions/{id}/stream`)와 실시간 알림(`GET /api/notifications/stream`) SSE를 구현했습니다.
+- 인증: 액세스 토큰은 `Authorization: Bearer`, 리프레시 토큰은 HttpOnly 쿠키(`refreshToken`)로 주고받습니다.
 
 ## 규칙
 
