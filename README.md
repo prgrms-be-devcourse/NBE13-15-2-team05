@@ -38,7 +38,7 @@ com.team5.auction
 │                 보안(SecurityConfig, JWT 자리), 설정(Clock, 정책값, Swagger), BaseEntity, Address
 ├── user          회원·인증                         담당: 회원·공통
 ├── point         포인트·변동내역·수수료           담당: 포인트
-├── category      카테고리                          담당: 경매
+├── category      카테고리                          담당: 포인트
 ├── auction       경매, 종료 스케줄러               담당: 경매
 ├── bid           입찰, 즉시구매, 입찰 단위         담당: 입찰
 ├── trade         거래, 송장·자동확정 스케줄러      담당: 거래
@@ -46,6 +46,10 @@ com.team5.auction
 ```
 
 도메인마다 `controller / service / repository / domain / dto / event / exception` 패키지를 둡니다.
+
+심화 기능(탈퇴, 이미지, 자동입찰, 채팅, 통계)은 새 패키지를 만들지 않고 가까운 도메인 안에 둡니다(모듈 계약서 1.1).
+
+프론트엔드는 `frontend/`에 있습니다(React). 실행 방법은 [frontend/README.md](frontend/README.md)를 봅니다.
 
 ## 지금 상태
 
