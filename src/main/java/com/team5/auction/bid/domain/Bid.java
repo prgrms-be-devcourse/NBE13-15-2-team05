@@ -2,6 +2,7 @@ package com.team5.auction.bid.domain;
 
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.ColumnDefault;
 import org.jspecify.annotations.Nullable;
 
 import com.team5.auction.auction.domain.Auction;
@@ -50,16 +51,27 @@ public class Bid extends BaseEntity {
 	@Column(nullable = false)
 	private LocalDateTime bidAt;
 
-	private Bid(Auction auction, User bidder, long amount, LocalDateTime bidAt) {
+	/** 자동입찰이 대신 한 입찰인지 (R-106). 공개 내역에는 내보내지 않고 운영자 내역에만 보인다 */
+	@ColumnDefault("false")
+	@Column(nullable = false)
+	private boolean auto;
+
+	private Bid(Auction auction, User bidder, long amount, LocalDateTime bidAt, boolean auto) {
 		this.auction = auction;
 		this.bidder = bidder;
 		this.amount = amount;
 		this.bidAt = bidAt;
+		this.auto = auto;
 	}
 
 	/** amount는 실제 처리 금액. 즉시구매가 이상 입찰이면 즉시구매가를 넘긴다 (R-43) */
 	public static Bid create(Auction auction, User bidder, long amount, LocalDateTime bidAt) {
-		return new Bid(auction, bidder, amount, bidAt);
+		return new Bid(auction, bidder, amount, bidAt, false);
+	}
+
+	/** 자동입찰이 대신 한 입찰 (R-104, R-105) */
+	public static Bid createAuto(Auction auction, User bidder, long amount, LocalDateTime bidAt) {
+		return new Bid(auction, bidder, amount, bidAt, true);
 	}
 
 	/** 비로그인(null)이면 false. 지연 로딩이어도 getId()는 추가 조회가 없다 */
