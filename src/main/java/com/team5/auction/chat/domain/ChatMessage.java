@@ -1,4 +1,4 @@
-package com.team5.auction.trade.domain;
+package com.team5.auction.chat.domain;
 
 import com.team5.auction.common.entity.BaseEntity;
 import com.team5.auction.user.domain.User;

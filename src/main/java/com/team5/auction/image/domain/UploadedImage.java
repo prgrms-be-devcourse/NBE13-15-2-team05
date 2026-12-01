@@ -1,8 +1,8 @@
-package com.team5.auction.auction.domain;
+package com.team5.auction.image.domain;
 
 import org.jspecify.annotations.Nullable;
 
-import com.team5.auction.auction.exception.AuctionErrorCode;
+import com.team5.auction.image.exception.ImageErrorCode;
 import com.team5.auction.common.entity.BaseEntity;
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.user.domain.User;
@@ -69,7 +69,7 @@ public class UploadedImage extends BaseEntity {
 	/** 경매 등록·수정에 쓰임. 다른 경매에 이미 붙어 있으면 IMAGE_ALREADY_ATTACHED (R-83) */
 	public void attachTo(Long auctionId) {
 		if (this.auctionId != null && !this.auctionId.equals(auctionId)) {
-			throw new BusinessException(AuctionErrorCode.IMAGE_ALREADY_ATTACHED);
+			throw new BusinessException(ImageErrorCode.IMAGE_ALREADY_ATTACHED);
 		}
 		this.auctionId = auctionId;
 	}
