@@ -10,6 +10,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List ;
 
 @Service
@@ -22,6 +23,23 @@ public class CategoryService {
     public Category getById(Long id) {
         return categoryRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(CategoryErrorCode.CATEGORY_NOT_FOUND));
+    }
+
+    /** 경매 등록·수정용 (R-91, 계약서 9.5). 없으면 CATEGORY_NOT_FOUND, 하위가 있으면 CATEGORY_NOT_LEAF */
+    public Category getLeafOrThrow(Long categoryId) {
+        Category category = getById(categoryId);
+        if (categoryRepository.existsByParentId(categoryId)) {
+            throw new BusinessException(CategoryErrorCode.CATEGORY_NOT_LEAF);
+        }
+        return category;
+    }
+
+    /** 경매 목록 조회용 (R-92, 계약서 9.5). 대분류면 자신 + 소분류 id, 소분류면 자신만 */
+    public List<Long> getSelfAndChildIds(Long categoryId) {
+        List<Long> ids = new ArrayList<>();
+        ids.add(categoryId);
+        ids.addAll(categoryRepository.findIdsByParentId(categoryId));
+        return ids;
     }
 
     public List<CategoryResponse> getAll() {
