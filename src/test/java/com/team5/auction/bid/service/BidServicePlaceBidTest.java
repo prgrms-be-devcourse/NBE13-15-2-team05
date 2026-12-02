@@ -215,6 +215,20 @@ class BidServicePlaceBidTest {
 	}
 
 	@Test
+	void 검증_직후_탈퇴가_커밋되면_잠근_뒤_다시_확인해_USER_WITHDRAWN() {
+		// 2번 검증은 통과했지만, lockForBid가 회원을 잠그며 다시 읽어 보니 그사이 탈퇴가 커밋돼 있던 경우
+		Auction auction = auction(12_000, 1, prevBidder, null);
+		givenAuctionAndBidder(auction, bidder);
+		willAnswer(invocation -> withdrawn(bidder)).given(pointService)
+			.lockForBid(AUCTION_ID, bidder.getId(), 15_000, prevBidder.getId(), 12_000);
+
+		assertError(() -> bidService.placeBid(AUCTION_ID, bidder.getId(), 15_000), UserErrorCode.USER_WITHDRAWN);
+		// 입찰 기록·알림은 나가지 않는다. 경매 반영과 홀딩은 트랜잭션 롤백으로 되돌아간다
+		then(bidRepository).should(never()).save(any());
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
 	void 처리가_끝나고_내가_최고_입찰자면_highest는_true() {
 		Auction auction = auction(12_000, 1, prevBidder, null);
 		givenAuctionAndBidder(auction, bidder);
