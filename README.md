@@ -35,7 +35,8 @@ Testcontainers가 MySQL·Redis 컨테이너를 띄우므로 Docker가 실행 중
 ```
 com.team5.auction
 ├── common        응답(ApiResponse, PageResponse), 예외(ErrorCode, BusinessException),
-│                 보안(SecurityConfig, JWT 자리), 설정(Clock, 정책값, Swagger), BaseEntity, Address
+│                 보안(SecurityConfig, JWT 자리), 설정(Clock, 정책값, Swagger), BaseEntity, Address,
+│                 실시간 전송 인터페이스(UserStreamSender)
 ├── user          회원·인증                         담당: 회원·공통
 ├── point         포인트·변동내역·수수료           담당: 포인트
 ├── category      카테고리                          담당: 포인트
