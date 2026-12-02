@@ -65,7 +65,7 @@ public class BidService {
 			throw new BusinessException(BidErrorCode.AUCTION_CLOSED);
 		}
 
-		// 2. 입찰 자격 (R-10, R-11, R-19)
+		// 2. 입찰 자격 (R-10, R-11, R-19, R-78)
 		User bidder = userRepository.findById(bidderId)
 			.orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
 		validateBidder(auction, bidder);
@@ -163,6 +163,10 @@ public class BidService {
 	}
 
 	private void validateBidder(Auction auction, User bidder) {
+		// 탈퇴 후 남은 액세스 토큰으로 온 요청을 막는다 (R-78). 즉시구매도 이 경로를 지난다
+		if (bidder.isWithdrawn()) {
+			throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+		}
 		if (auction.isSeller(bidder.getId())) {
 			throw new BusinessException(BidErrorCode.SELF_BID_NOT_ALLOWED);
 		}

@@ -37,6 +37,8 @@ import com.team5.auction.trade.domain.Trade;
 import com.team5.auction.trade.domain.TradeType;
 import com.team5.auction.trade.service.TradeService;
 import com.team5.auction.user.domain.User;
+import com.team5.auction.user.domain.UserStatus;
+import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
 
 /** placeBid 8단계 (기술서 9.1). 협력 서비스는 목으로 두고 호출 인자와 경매 상태를 확인한다. */
@@ -85,7 +87,7 @@ class BidServicePlaceBidTest {
 		then(pointService).should().lockForBid(AUCTION_ID, bidder.getId(), 10_000, null, 0);
 		assertThat(auction.getCurrentPrice()).isEqualTo(10_000);
 		assertThat(auction.getHighestBidder()).isSameAs(bidder);
-		assertThat(result).isEqualTo(new BidResultResponse(500L, 10_000, 10_000, END_AT, false, false, null));
+		assertThat(result).isEqualTo(new BidResultResponse(500L, 10_000, 10_000, END_AT, false, false, null, true));
 		then(eventPublisher).should(never()).publishEvent(any(OutbidEvent.class)); // 밀려난 사람이 없으니 OUTBID 알림은 없다
 		// 경매를 보는 화면에는 실시간 현재가가 나간다. 다음 최소 입찰가 = 10,000 + 단위 1,000
 		then(eventPublisher).should().publishEvent(
@@ -201,6 +203,29 @@ class BidServicePlaceBidTest {
 	}
 
 	@Test
+	void 탈퇴한_회원은_USER_WITHDRAWN이고_포인트를_건드리지_않는다() {
+		// R-78: 탈퇴 후 남은 액세스 토큰으로 온 입찰
+		User withdrawn = withdrawn(user(5L, true));
+		givenAuctionAndBidder(auction(10_000, 0, null, null), withdrawn);
+
+		assertError(() -> bidService.placeBid(AUCTION_ID, withdrawn.getId(), 10_000), UserErrorCode.USER_WITHDRAWN);
+		then(pointService).shouldHaveNoInteractions();
+		then(bidRepository).shouldHaveNoInteractions();
+		then(eventPublisher).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 처리가_끝나고_내가_최고_입찰자면_highest는_true() {
+		Auction auction = auction(12_000, 1, prevBidder, null);
+		givenAuctionAndBidder(auction, bidder);
+		givenSaveAssignsId();
+
+		BidResultResponse result = bidService.placeBid(AUCTION_ID, bidder.getId(), 15_000);
+
+		assertThat(result.highest()).isTrue();
+	}
+
+	@Test
 	void 없는_경매면_AUCTION_NOT_FOUND() {
 		given(auctionRepository.findById(AUCTION_ID)).willReturn(Optional.empty());
 
@@ -280,6 +305,16 @@ class BidServicePlaceBidTest {
 		then(pointService).shouldHaveNoInteractions();
 	}
 
+	@Test
+	void 탈퇴한_회원은_즉시구매도_USER_WITHDRAWN() {
+		User withdrawn = withdrawn(user(5L, true));
+		givenAuctionAndBidder(auction(12_000, 1, prevBidder, 50_000L), withdrawn);
+
+		assertError(() -> bidService.buyNow(AUCTION_ID, withdrawn.getId()), UserErrorCode.USER_WITHDRAWN);
+		then(pointService).shouldHaveNoInteractions();
+		then(tradeService).shouldHaveNoInteractions();
+	}
+
 	// ---- 준비 ----
 
 	private void givenAuctionAndBidder(Auction auction, User user) {
@@ -330,6 +365,11 @@ class BidServicePlaceBidTest {
 		if (hasAddress) {
 			ReflectionTestUtils.setField(user, "address", newEntity(Address.class));
 		}
+		return user;
+	}
+
+	private static User withdrawn(User user) {
+		ReflectionTestUtils.setField(user, "status", UserStatus.WITHDRAWN);
 		return user;
 	}
 
