@@ -4,10 +4,15 @@ import static org.mockito.BDDMockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -18,11 +23,13 @@ import com.team5.auction.common.security.JwtTokenProvider;
 import com.team5.auction.common.security.LoginUser;
 import com.team5.auction.common.security.SecurityConfig;
 import com.team5.auction.common.security.SecurityErrorHandler;
+import com.team5.auction.trade.domain.TradeStatus;
+import com.team5.auction.trade.dto.AdminTradeResponse;
 import com.team5.auction.trade.exception.TradeErrorCode;
 import com.team5.auction.trade.service.TradeService;
 import com.team5.auction.user.domain.Role;
 
-/** AdminTradeController 슬라이스 테스트. 운영자만 거래를 취소할 수 있는지 확인합니다. (R-55) */
+/** AdminTradeController 슬라이스 테스트. 운영자만 거래를 취소·조회할 수 있는지 확인합니다. (R-55) */
 @WebMvcTest(AdminTradeController.class)
 @Import({SecurityConfig.class, SecurityErrorHandler.class, JwtTokenProvider.class})
 @TestPropertySource(properties = {
@@ -89,5 +96,28 @@ class AdminTradeControllerTest {
 		mockMvc.perform(post("/api/admin/trades/999/cancel").header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.error.code").value("TRADE_NOT_FOUND"));
+	}
+
+	@Test
+	void 운영자가_거래_목록을_조회하면_200이고_페이지로_감싼다() throws Exception {
+		AdminTradeResponse row = new AdminTradeResponse(
+			100L, 10L, "테스트 경매", "구매자", "판매자", 50_000L, TradeStatus.PAID, LocalDateTime.of(2026, 11, 25, 10, 0));
+		given(tradeService.getAdminTrade(eq(TradeStatus.PAID), any(Pageable.class)))
+			.willReturn(new PageImpl<>(List.of(row)));
+
+		mockMvc.perform(get("/api/admin/trades").param("status", "PAID")
+				.header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.content[0].tradeId").value(100))
+			.andExpect(jsonPath("$.data.content[0].status").value("PAID"))
+			.andExpect(jsonPath("$.data.totalElements").value(1));
+	}
+
+	@Test
+	void 일반_유저가_거래_목록을_조회하면_403() throws Exception {
+		mockMvc.perform(get("/api/admin/trades").header(HttpHeaders.AUTHORIZATION, bearer(Role.USER)))
+			.andExpect(status().isForbidden());
+
+		then(tradeService).shouldHaveNoInteractions();
 	}
 }
