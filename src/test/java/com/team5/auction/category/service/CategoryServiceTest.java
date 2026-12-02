@@ -163,4 +163,40 @@ class CategoryServiceTest {
                 .isEqualTo(CategoryErrorCode.CATEGORY_IN_USE);
         then(categoryRepository).should(never()).delete(any());
     }
+    @Test
+    void 하위가_없는_카테고리면_그대로_돌려준다() {
+        Category category = category(2L, "노트북");
+        given(categoryRepository.findById(2L)).willReturn(Optional.of(category));
+        given(categoryRepository.existsByParentId(2L)).willReturn(false);
+
+        Category result = categoryService.getLeafOrThrow(2L);
+
+        assertThat(result).isSameAs(category);
+    }
+    @Test
+    void 하위가_있는_카테고리면_CATEGORY_NOT_LEAF를_던진다() {
+        given(categoryRepository.findById(1L)).willReturn(Optional.of(category(1L, "전자기기")));
+        given(categoryRepository.existsByParentId(1L)).willReturn(true);
+
+        assertThatThrownBy(() -> categoryService.getLeafOrThrow(1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(CategoryErrorCode.CATEGORY_NOT_LEAF);
+    }
+    @Test
+    void 대분류면_자신과_소분류_id를_돌려준다() {
+        given(categoryRepository.findIdsByParentId(1L)).willReturn(List.of(2L, 3L));
+
+        List<Long> result = categoryService.getSelfAndChildIds(1L);
+
+        assertThat(result).containsExactly(1L, 2L, 3L);
+    }
+    @Test
+    void 소분류면_자신만_돌려준다() {
+        given(categoryRepository.findIdsByParentId(2L)).willReturn(List.of());
+
+        List<Long> result = categoryService.getSelfAndChildIds(2L);
+
+        assertThat(result).containsExactly(2L);
+    }
 }
