@@ -22,7 +22,7 @@ public record ChatRoomResponse(
                 trade.getAuction().getTitle(),
                 trade.getCounterpart(viewerId).displayName(),
                 lastMessage != null ? lastMessage.getContent() : null,
-                lastMessage != null ? lastMessage.getUpdatedAt() : null,
+                lastMessage != null ? lastMessage.getCreatedAt() : null,
                 unreadCount,
                 writable
         );
