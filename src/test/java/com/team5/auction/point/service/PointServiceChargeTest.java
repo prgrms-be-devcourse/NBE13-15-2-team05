@@ -8,6 +8,7 @@ import com.team5.auction.point.domain.BalanceHistoryType;
 import com.team5.auction.point.exception.PointErrorCode;
 import com.team5.auction.point.repository.BalanceHistoryRepository;
 import com.team5.auction.user.domain.User;
+import com.team5.auction.user.exception.UserErrorCode;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +20,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -100,6 +103,21 @@ class PointServiceChargeTest {
         pointService.charge(1L, 50_000);
 
         then(entityManager).should().refresh(user, LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    @Test
+    void 탈퇴_회원이면_USER_WITHDRAWN이고_충전하지_않는다() {
+        User user = user(1L, 10_000);
+        user.withdraw(LocalDateTime.now());
+        given(entityManager.find(User.class, 1L)).willReturn(user);
+
+        assertThatThrownBy(() -> pointService.charge(1L, 50_000))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(UserErrorCode.USER_WITHDRAWN);
+
+        assertThat(user.getAvailableBalance()).isEqualTo(10_000);
+        then(balanceHistoryRepository).shouldHaveNoInteractions();
     }
 
     /** id와 사용 가능 포인트를 채운 테스트용 회원. id는 원래 DB가 채우는 값이라 직접 넣는다 */
