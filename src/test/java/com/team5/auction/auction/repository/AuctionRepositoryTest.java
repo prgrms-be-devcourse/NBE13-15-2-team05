@@ -447,6 +447,61 @@ class AuctionRepositoryTest {
 		assertThat(item.endAt()).isEqualTo(NOW.minusHours(12));
 	}
 
+	// ---- 최고 입찰자 닉네임 (buyerNickname) ----
+
+	@Test
+	void 운영자_목록은_입찰이_있는_경매에_최고_입찰자_닉네임을_담는다() {
+		placeBidOn("A", "입찰자");
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		assertThat(page.getContent())
+			.filteredOn(item -> item.title().equals("A"))
+			.extracting(AdminAuctionListResponse::buyerNickname)
+			.containsExactly("입찰자");
+	}
+
+	@Test
+	void 운영자_목록은_입찰이_없는_경매도_빠짐없이_보여주고_최고_입찰자는_null이다() {
+		placeBidOn("A", "입찰자");
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		// 최고 입찰자를 inner join하면 입찰 없는 B~F가 빠진다. left join이어야 6건 모두 나온다
+		assertThat(adminTitles(page)).containsExactly("F", "A", "E", "C", "D", "B");
+		assertThat(page.getTotalElements()).isEqualTo(6);
+		assertThat(page.getContent())
+			.filteredOn(item -> !item.title().equals("A"))
+			.extracting(AdminAuctionListResponse::buyerNickname)
+			.containsOnlyNulls();
+	}
+
+	@Test
+	void 운영자_목록에서_탈퇴한_최고_입찰자는_탈퇴한_회원으로_보인다() {
+		User bidder = placeBidOn("A", "입찰자");
+		em.find(User.class, bidder.getId()).withdraw(NOW);
+		em.flush();
+		em.clear();
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		assertThat(page.getContent())
+			.filteredOn(item -> item.title().equals("A"))
+			.extracting(AdminAuctionListResponse::buyerNickname)
+			.containsExactly(User.WITHDRAWN_DISPLAY_NAME);
+	}
+
+	/** 새 회원을 만들어 제목이 title인 경매에 입찰시킵니다(최고 입찰자가 됩니다). */
+	private User placeBidOn(String title, String nickname) {
+		User bidder = User.createUser(nickname + "@test.com", "password", nickname, null);
+		em.persist(bidder);
+		Auction auction = findByTitle(title);
+		auction.applyBid(bidder, auction.getCurrentPrice() + 1_000L, NOW);
+		em.flush();
+		em.clear();
+		return bidder;
+	}
+
 	/** 운영자 목록을 마감순(endAt ASC)으로 조회합니다. */
 	private Page<AdminAuctionListResponse> findAdminList(AuctionStatus status, String keyword) {
 		return auctionRepository.findAdminAuctionList(status, keyword, PageRequest.of(0, 20, Sort.by("endAt")));

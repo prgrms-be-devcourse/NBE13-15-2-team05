@@ -153,9 +153,9 @@ class AdminAuctionControllerTest {
 	}
 
 	@Test
-	void 운영자_목록은_판매자_닉네임을_포함한_PageResponse로_돌려준다() throws Exception {
-		AdminAuctionListResponse item = new AdminAuctionListResponse(1L, "맥북 프로", "판매자",
-			"https://img.test/main.jpg", "전자기기", 50_000L, null, 3, AuctionStatus.FAILED,
+	void 운영자_목록은_판매자와_최고_입찰자_닉네임을_포함한_PageResponse로_돌려준다() throws Exception {
+		AdminAuctionListResponse item = new AdminAuctionListResponse(1L, "맥북 프로", "판매자", "구매자",
+			"https://img.test/main.jpg", "전자기기", 50_000L, null, 3, AuctionStatus.SOLD,
 			LocalDateTime.of(2026, 11, 30, 20, 0));
 		given(auctionService.getAdminAuctions(any(), any(), any()))
 			.willReturn(new PageImpl<>(List.of(item), PageRequest.of(0, 1), 3));
@@ -166,9 +166,10 @@ class AdminAuctionControllerTest {
 			.andExpect(jsonPath("$.data.content[0].id").value(1))
 			.andExpect(jsonPath("$.data.content[0].title").value("맥북 프로"))
 			.andExpect(jsonPath("$.data.content[0].sellerNickname").value("판매자"))
+			.andExpect(jsonPath("$.data.content[0].buyerNickname").value("구매자"))
 			.andExpect(jsonPath("$.data.content[0].categoryName").value("전자기기"))
 			.andExpect(jsonPath("$.data.content[0].bidCount").value(3))
-			.andExpect(jsonPath("$.data.content[0].status").value("FAILED"))
+			.andExpect(jsonPath("$.data.content[0].status").value("SOLD"))
 			.andExpect(jsonPath("$.data.totalElements").value(3))
 			.andExpect(jsonPath("$.data.hasNext").value(true));
 	}

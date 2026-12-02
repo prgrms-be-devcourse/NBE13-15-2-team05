@@ -87,6 +87,7 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 			a.id,
 			a.title,
 			a.seller,
+			hb,
 			(select i.url from AuctionImage i
 			  where i.auction = a
 			    and i.sortOrder = (select min(i2.sortOrder) from AuctionImage i2 where i2.auction = a)),
@@ -98,6 +99,7 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 			a.endAt)
 		from Auction a
 		join a.category c
+		left join a.highestBidder hb
 		where (:status is null or a.status = :status)
 			and (:keyword is null or a.title like concat('%', :keyword, '%'))
 		""",
