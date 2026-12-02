@@ -30,6 +30,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.auction.domain.AuctionImage;
 import com.team5.auction.auction.domain.AuctionStatus;
+import com.team5.auction.auction.dto.AdminAuctionListResponse;
 import com.team5.auction.auction.dto.AuctionCreateRequest;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.auction.dto.AuctionResponse;
@@ -168,6 +169,17 @@ class AuctionServiceTest {
 		then(auctionRepository).should(never()).save(any());
 	}
 
+	@Test
+	void 탈퇴한_회원이_등록하면_USER_WITHDRAWN이고_저장하지_않는다() {   // R-78
+		given(userRepository.findById(1L)).willReturn(Optional.of(seller));
+		given(seller.isWithdrawn()).willReturn(true);
+
+		assertErrorCode(() -> auctionService.create(1L, request(7, ONE_IMAGE)),
+			UserErrorCode.USER_WITHDRAWN);
+		then(categoryRepository).shouldHaveNoInteractions();
+		then(auctionRepository).should(never()).save(any());
+	}
+
 	// ---- 등록 검증 (R-02, R-03, R-08, R-09) ----
 
 	@ParameterizedTest
@@ -242,6 +254,117 @@ class AuctionServiceTest {
 		Auction saved = auctionService.create(1L, request(7, Collections.nCopies(10, "https://example.com/a.jpg")));
 
 		assertThat(saved.getImages()).hasSize(10);
+	}
+
+	// ===== 경매 목록 (키워드) =====
+
+	@Test
+	void 목록_조회시_키워드의_앞뒤_공백을_지우고_넘긴다() {
+		PageRequest pageable = PageRequest.of(0, 20);
+		given(auctionRepository.findAuctionList(any(), any(), any(), any())).willReturn(Page.empty());
+
+		auctionService.getAuctions(1L, AuctionStatus.ACTIVE, "  맥북 프로  ", pageable);
+
+		then(auctionRepository).should().findAuctionList(1L, AuctionStatus.ACTIVE, "맥북 프로", pageable);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"", "   ", "\t"})
+	void 목록_조회시_키워드가_비어_있으면_null로_넘긴다(String keyword) {
+		PageRequest pageable = PageRequest.of(0, 20);
+		given(auctionRepository.findAuctionList(any(), any(), any(), any())).willReturn(Page.empty());
+
+		auctionService.getAuctions(null, AuctionStatus.ACTIVE, keyword, pageable);
+
+		then(auctionRepository).should().findAuctionList(null, AuctionStatus.ACTIVE, null, pageable);
+	}
+
+	@Test
+	void 목록_조회시_키워드가_null이어도_예외없이_조회한다() {
+		PageRequest pageable = PageRequest.of(0, 20);
+		Page<AuctionListResponse> expected = new PageImpl<>(List.of());
+		given(auctionRepository.findAuctionList(null, AuctionStatus.ACTIVE, null, pageable)).willReturn(expected);
+
+		Page<AuctionListResponse> result = auctionService.getAuctions(null, AuctionStatus.ACTIVE, null, pageable);
+
+		assertThat(result).isSameAs(expected);
+	}
+
+	// ===== 검색어 길이 (R-130: 2~50자) =====
+
+	@ParameterizedTest
+	@ValueSource(ints = {2, 50})
+	void 검색어가_2자_이상_50자_이하면_조회한다(int length) {
+		PageRequest pageable = PageRequest.of(0, 20);
+		String keyword = "가".repeat(length);
+		given(auctionRepository.findAuctionList(any(), any(), any(), any())).willReturn(Page.empty());
+
+		auctionService.getAuctions(null, AuctionStatus.ACTIVE, keyword, pageable);
+
+		then(auctionRepository).should().findAuctionList(null, AuctionStatus.ACTIVE, keyword, pageable);
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {1, 51})
+	void 검색어가_2자_미만이거나_50자를_넘으면_SEARCH_KEYWORD_INVALID이고_조회하지_않는다(int length) {
+		String keyword = "가".repeat(length);
+
+		assertErrorCode(() -> auctionService.getAuctions(null, AuctionStatus.ACTIVE, keyword, PageRequest.of(0, 20)),
+			AuctionErrorCode.SEARCH_KEYWORD_INVALID);
+		then(auctionRepository).should(never()).findAuctionList(any(), any(), any(), any());
+	}
+
+	@Test
+	void 검색어_길이는_앞뒤_공백을_지운_뒤에_센다() {
+		// 공백 포함 5자지만 공백을 지우면 1자
+		assertErrorCode(() -> auctionService.getAuctions(null, AuctionStatus.ACTIVE, "  맥  ", PageRequest.of(0, 20)),
+			AuctionErrorCode.SEARCH_KEYWORD_INVALID);
+		then(auctionRepository).should(never()).findAuctionList(any(), any(), any(), any());
+	}
+
+	@Test
+	void 운영자_목록은_검색어_길이를_제한하지_않는다() {
+		// R-130의 SEARCH_KEYWORD_INVALID는 일반 목록(/api/auctions)에만 정의돼 있다
+		PageRequest pageable = PageRequest.of(0, 20);
+		given(auctionRepository.findAdminAuctionList(any(), any(), any())).willReturn(Page.empty());
+
+		auctionService.getAdminAuctions(null, "맥", pageable);
+
+		then(auctionRepository).should().findAdminAuctionList(null, "맥", pageable);
+	}
+
+	// ===== 운영자 경매 목록 (R-131) =====
+
+	@Test
+	void 운영자_목록은_상태가_null이면_그대로_null로_넘겨_전체를_조회한다() {
+		PageRequest pageable = PageRequest.of(0, 20);
+		Page<AdminAuctionListResponse> expected = new PageImpl<>(List.of());
+		given(auctionRepository.findAdminAuctionList(null, null, pageable)).willReturn(expected);
+
+		Page<AdminAuctionListResponse> result = auctionService.getAdminAuctions(null, null, pageable);
+
+		assertThat(result).isSameAs(expected);
+	}
+
+	@Test
+	void 운영자_목록_조회시_키워드의_앞뒤_공백을_지우고_넘긴다() {
+		PageRequest pageable = PageRequest.of(0, 20);
+		given(auctionRepository.findAdminAuctionList(any(), any(), any())).willReturn(Page.empty());
+
+		auctionService.getAdminAuctions(AuctionStatus.FAILED, "  맥북 프로  ", pageable);
+
+		then(auctionRepository).should().findAdminAuctionList(AuctionStatus.FAILED, "맥북 프로", pageable);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"", "   ", "\t"})
+	void 운영자_목록_조회시_키워드가_비어_있으면_null로_넘긴다(String keyword) {
+		PageRequest pageable = PageRequest.of(0, 20);
+		given(auctionRepository.findAdminAuctionList(any(), any(), any())).willReturn(Page.empty());
+
+		auctionService.getAdminAuctions(null, keyword, pageable);
+
+		then(auctionRepository).should().findAdminAuctionList(null, null, pageable);
 	}
 
 	// ===== 내 판매 목록 =====
@@ -354,7 +477,7 @@ class AuctionServiceTest {
 
 	/** DB에 저장된 것처럼 id가 채워진 경매. 이미지 2장, 연장 꺼짐 */
 	private Auction savedAuction() {
-		given(seller.getNickname()).willReturn("판매자");
+		given(seller.displayName()).willReturn("판매자");
 		given(category.getId()).willReturn(10L);
 		given(category.getName()).willReturn("전자기기");
 		return buildAuction();
@@ -399,7 +522,7 @@ class AuctionServiceTest {
 		given(newCategory.getId()).willReturn(20L);
 		given(newCategory.getName()).willReturn("도서");
 		given(categoryRepository.findById(20L)).willReturn(Optional.of(newCategory));
-		given(seller.getNickname()).willReturn("판매자");
+		given(seller.displayName()).willReturn("판매자");
 		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
 		AuctionUpdateRequest request = new AuctionUpdateRequest(20L, null, null, null, null,
 			List.of("https://example.com/new.jpg"));
@@ -424,6 +547,16 @@ class AuctionServiceTest {
 
 		assertErrorCode(() -> auctionService.update(2L, 100L, updateRequest("아이패드", null, null, null)),
 			AuctionErrorCode.AUCTION_NOT_OWNER);
+		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
+	}
+
+	@Test
+	void 탈퇴한_판매자가_수정하면_USER_WITHDRAWN이고_수정하지_않는다() {   // R-78
+		Auction auction = editableAuctionOf(1L);
+		given(seller.isWithdrawn()).willReturn(true);
+
+		assertErrorCode(() -> auctionService.update(1L, 100L, updateRequest("아이패드", null, null, null)),
+			UserErrorCode.USER_WITHDRAWN);
 		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
 	}
 
@@ -746,7 +879,7 @@ class AuctionServiceTest {
 
 	/** 응답(AuctionResponse.of)을 만들 때 읽는 판매자·카테고리 값 */
 	private void givenResponseStubs() {
-		given(seller.getNickname()).willReturn("판매자");
+		given(seller.displayName()).willReturn("판매자");
 		given(category.getId()).willReturn(10L);
 		given(category.getName()).willReturn("전자기기");
 	}

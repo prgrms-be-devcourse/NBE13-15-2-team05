@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
+import com.team5.auction.auction.dto.AdminAuctionListResponse;
 import com.team5.auction.user.domain.User;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
@@ -37,16 +38,19 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 		join a.category c
 		where a.status = :status
 		  and (:categoryId is null or c.id = :categoryId)
+		  and (:keyword is null or a.title like concat('%', :keyword, '%'))
 		""",
 		countQuery = """
 		select count(a)
 		from Auction a
 		where a.status = :status
 		  and (:categoryId is null or a.category.id = :categoryId)
+		  and (:keyword is null or a.title like concat('%', :keyword, '%'))
 		""")
 	Page<AuctionListResponse> findAuctionList(
 		@Param("categoryId") Long categoryId,
 		@Param("status") AuctionStatus status,
+		@Param("keyword") String keyword,
 		Pageable pageable);
 
 	@Query(value = """
@@ -77,6 +81,39 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 			@Param("user") User user,
 			@Param("status") AuctionStatus status,
 			Pageable pageable);
+
+	@Query(value = """
+		select new com.team5.auction.auction.dto.AdminAuctionListResponse(
+			a.id,
+			a.title,
+			a.seller,
+			hb,
+			(select i.url from AuctionImage i
+			  where i.auction = a
+			    and i.sortOrder = (select min(i2.sortOrder) from AuctionImage i2 where i2.auction = a)),
+			c.name,
+			a.currentPrice,
+			a.buyNowPrice,
+			a.bidCount,
+			a.status,
+			a.endAt)
+		from Auction a
+		join a.category c
+		left join a.highestBidder hb
+		where (:status is null or a.status = :status)
+			and (:keyword is null or a.title like concat('%', :keyword, '%'))
+		""",
+			countQuery = """
+		select count(a)
+		from Auction a
+		where (:status is null or a.status = :status)
+			and (:keyword is null or a.title like concat('%', :keyword, '%'))
+		""")
+	Page<AdminAuctionListResponse> findAdminAuctionList(
+			@Param("status") AuctionStatus status,
+			@Param("keyword") String keyword,
+			Pageable pageable);
+
 	/**
 	 * 수정·취소용 조회. 커밋할 때 version을 무조건 올린다.
 	 * 이미지(mappedBy 컬렉션)만 바꾸면 Auction 행이 바뀌지 않아 version이 그대로라서,

@@ -192,13 +192,13 @@ class AuctionControllerTest {
 
 	@Test
 	void 목록을_파라미터_없이_조회하면_기본값으로_조회한다() throws Exception {
-		given(auctionService.getAuctions(any(), any(), any())).willReturn(Page.empty());
+		given(auctionService.getAuctions(any(), any(), any(), any())).willReturn(Page.empty());
 
 		mockMvc.perform(get("/api/auctions"))
 			.andExpect(status().isOk());
 
 		ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
-		then(auctionService).should().getAuctions(isNull(), eq(AuctionStatus.ACTIVE), pageable.capture());
+		then(auctionService).should().getAuctions(isNull(), eq(AuctionStatus.ACTIVE), isNull(), pageable.capture());
 		assertThat(pageable.getValue().getPageNumber()).isZero();
 		assertThat(pageable.getValue().getPageSize()).isEqualTo(20);
 		assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.ASC, "endAt"));
@@ -206,7 +206,7 @@ class AuctionControllerTest {
 
 	@Test
 	void 목록은_로그인하지_않아도_조회할_수_있다() throws Exception {
-		given(auctionService.getAuctions(any(), any(), any())).willReturn(Page.empty());
+		given(auctionService.getAuctions(any(), any(), any(), any())).willReturn(Page.empty());
 
 		mockMvc.perform(get("/api/auctions"))
 			.andExpect(status().isOk())
@@ -215,18 +215,19 @@ class AuctionControllerTest {
 
 	@Test
 	void 목록_조회_파라미터를_서비스에_그대로_넘긴다() throws Exception {
-		given(auctionService.getAuctions(any(), any(), any())).willReturn(Page.empty());
+		given(auctionService.getAuctions(any(), any(), any(), any())).willReturn(Page.empty());
 
 		mockMvc.perform(get("/api/auctions")
 				.param("categoryId", "3")
 				.param("status", "FAILED")
+				.param("keyword", "맥북")
 				.param("page", "2")
 				.param("size", "5")
 				.param("sort", "currentPrice,desc"))
 			.andExpect(status().isOk());
 
 		ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
-		then(auctionService).should().getAuctions(eq(3L), eq(AuctionStatus.FAILED), pageable.capture());
+		then(auctionService).should().getAuctions(eq(3L), eq(AuctionStatus.FAILED), eq("맥북"), pageable.capture());
 		assertThat(pageable.getValue().getPageNumber()).isEqualTo(2);
 		assertThat(pageable.getValue().getPageSize()).isEqualTo(5);
 		assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.DESC, "currentPrice"));
@@ -236,7 +237,7 @@ class AuctionControllerTest {
 	void 목록을_PageResponse_형식으로_돌려준다() throws Exception {
 		AuctionListResponse item = new AuctionListResponse(1L, "맥북 프로", "https://img.test/main.jpg", "전자기기",
 			50_000L, null, 0, AuctionStatus.ACTIVE, LocalDateTime.of(2026, 11, 30, 20, 0));
-		given(auctionService.getAuctions(any(), any(), any()))
+		given(auctionService.getAuctions(any(), any(), any(), any()))
 			.willReturn(new PageImpl<>(List.of(item), PageRequest.of(0, 1), 3));
 
 		mockMvc.perform(get("/api/auctions").param("size", "1"))
@@ -259,7 +260,7 @@ class AuctionControllerTest {
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
 			.andExpect(jsonPath("$.error.fieldErrors[?(@.field == 'status')]").exists());
-		then(auctionService).should(never()).getAuctions(any(), any(), any());
+		then(auctionService).should(never()).getAuctions(any(), any(), any(), any());
 	}
 
 	@Test
@@ -268,7 +269,17 @@ class AuctionControllerTest {
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
 			.andExpect(jsonPath("$.error.fieldErrors[?(@.field == 'categoryId')]").exists());
-		then(auctionService).should(never()).getAuctions(any(), any(), any());
+		then(auctionService).should(never()).getAuctions(any(), any(), any(), any());
+	}
+
+	@Test
+	void 검색어_길이가_맞지_않으면_400_SEARCH_KEYWORD_INVALID를_돌려준다() throws Exception {
+		given(auctionService.getAuctions(any(), any(), eq("맥"), any()))
+			.willThrow(new BusinessException(AuctionErrorCode.SEARCH_KEYWORD_INVALID));
+
+		mockMvc.perform(get("/api/auctions").param("keyword", "맥"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error.code").value("SEARCH_KEYWORD_INVALID"));
 	}
 
 	// ===== 경매 상세 조회 GET /api/auctions/{auctionId} =====
