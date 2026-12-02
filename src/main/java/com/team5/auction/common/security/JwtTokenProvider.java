@@ -16,8 +16,7 @@ import java.time.Instant;
 import java.util.Date;
 
 /**
- * TODO(회원·공통): JWT 발급·검증 구현.
- * - 라이브러리(jjwt 등) 의존성과 application.yml의 jwt.* 설정 키는 구현할 때 추가합니다.
+ * JWT 발급·검증
  */
 @Component
 public class JwtTokenProvider {
