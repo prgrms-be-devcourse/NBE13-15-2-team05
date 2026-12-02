@@ -272,6 +272,16 @@ class AuctionControllerTest {
 		then(auctionService).should(never()).getAuctions(any(), any(), any(), any());
 	}
 
+	@Test
+	void 검색어_길이가_맞지_않으면_400_SEARCH_KEYWORD_INVALID를_돌려준다() throws Exception {
+		given(auctionService.getAuctions(any(), any(), eq("맥"), any()))
+			.willThrow(new BusinessException(AuctionErrorCode.SEARCH_KEYWORD_INVALID));
+
+		mockMvc.perform(get("/api/auctions").param("keyword", "맥"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error.code").value("SEARCH_KEYWORD_INVALID"));
+	}
+
 	// ===== 경매 상세 조회 GET /api/auctions/{auctionId} =====
 
 	@Test

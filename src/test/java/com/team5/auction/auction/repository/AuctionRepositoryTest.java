@@ -24,6 +24,7 @@ import org.testcontainers.utility.DockerImageName;
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.auction.domain.AuctionImage;
 import com.team5.auction.auction.domain.AuctionStatus;
+import com.team5.auction.auction.dto.AdminAuctionListResponse;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.category.domain.Category;
 import com.team5.auction.common.config.JpaConfig;
@@ -358,6 +359,101 @@ class AuctionRepositoryTest {
 		assertThat(item.categoryName()).isEqualTo("의류");
 		assertThat(item.thumbnailUrl()).isEqualTo("https://img.test/F-main.jpg");
 		assertThat(item.status()).isEqualTo(AuctionStatus.FAILED);
+	}
+
+	// ===== 운영자 경매 목록 (findAdminAuctionList, R-131) =====
+
+	@Test
+	void 운영자_목록은_상태를_지정하지_않으면_모든_상태의_경매를_조회한다() {
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		// 마감순: F(12시간 전, FAILED) A E C D B
+		assertThat(adminTitles(page)).containsExactly("F", "A", "E", "C", "D", "B");
+		assertThat(page.getTotalElements()).isEqualTo(6);
+	}
+
+	@Test
+	void 운영자_목록은_상태를_지정하면_그_상태의_경매만_조회한다() {
+		Page<AdminAuctionListResponse> active = findAdminList(AuctionStatus.ACTIVE, null);
+		Page<AdminAuctionListResponse> failed = findAdminList(AuctionStatus.FAILED, null);
+
+		assertThat(adminTitles(active)).containsExactly("A", "E", "C", "D", "B");
+		assertThat(adminTitles(failed)).containsExactly("F");
+		assertThat(failed.getTotalElements()).isEqualTo(1);
+	}
+
+	@Test
+	void 운영자_목록은_모든_판매자의_경매를_판매자_닉네임과_함께_조회한다() {
+		saveOtherSellerAuctions();
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		assertThat(page.getTotalElements()).isEqualTo(8);   // seller 6건 + 다른 판매자 G, H
+		assertThat(page.getContent())
+			.filteredOn(item -> item.title().equals("G") || item.title().equals("H"))
+			.extracting(AdminAuctionListResponse::sellerNickname)
+			.containsOnly("다른판매자");
+		assertThat(page.getContent())
+			.filteredOn(item -> item.title().equals("A"))
+			.extracting(AdminAuctionListResponse::sellerNickname)
+			.containsExactly("판매자");
+	}
+
+	@Test
+	void 운영자_목록에서_탈퇴한_판매자는_탈퇴한_회원으로_보인다() {
+		User withdrawn = em.find(User.class, seller.getId());
+		withdrawn.withdraw(NOW);
+		em.flush();
+		em.clear();
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		assertThat(page.getContent())
+			.extracting(AdminAuctionListResponse::sellerNickname)
+			.containsOnly(User.WITHDRAWN_DISPLAY_NAME);
+	}
+
+	@Test
+	void 운영자_목록은_키워드와_상태를_함께_적용하고_전체_건수도_그_기준이다() {
+		saveKeywordAuctions();
+
+		Page<AdminAuctionListResponse> all = findAdminList(null, "맥북");
+		Page<AdminAuctionListResponse> active = auctionRepository.findAdminAuctionList(AuctionStatus.ACTIVE, "맥북",
+			PageRequest.of(0, 2, Sort.by("endAt")));
+
+		// 상태 무관: 맥북 유찰(FAILED)까지 4건
+		assertThat(adminTitles(all)).containsExactly("맥북 유찰", "맥북 프로 16", "중고 맥북 에어", "애플 맥북");
+		assertThat(all.getTotalElements()).isEqualTo(4);
+		// ACTIVE만, 2개씩: countQuery에도 키워드·상태 조건이 있어야 3이 된다
+		assertThat(adminTitles(active)).containsExactly("맥북 프로 16", "중고 맥북 에어");
+		assertThat(active.getTotalElements()).isEqualTo(3);
+		assertThat(active.hasNext()).isTrue();
+	}
+
+	@Test
+	void 운영자_목록_항목에_경매_정보가_담긴다() {
+		Page<AdminAuctionListResponse> page = findAdminList(AuctionStatus.FAILED, null);
+
+		AdminAuctionListResponse item = page.getContent().getFirst();
+		assertThat(item.id()).isNotNull();
+		assertThat(item.title()).isEqualTo("F");
+		assertThat(item.sellerNickname()).isEqualTo("판매자");
+		assertThat(item.thumbnailUrl()).isEqualTo("https://img.test/F-main.jpg");
+		assertThat(item.categoryName()).isEqualTo("의류");
+		assertThat(item.currentPrice()).isEqualTo(70_000L);
+		assertThat(item.buyNowPrice()).isNull();
+		assertThat(item.bidCount()).isZero();
+		assertThat(item.status()).isEqualTo(AuctionStatus.FAILED);
+		assertThat(item.endAt()).isEqualTo(NOW.minusHours(12));
+	}
+
+	/** 운영자 목록을 마감순(endAt ASC)으로 조회합니다. */
+	private Page<AdminAuctionListResponse> findAdminList(AuctionStatus status, String keyword) {
+		return auctionRepository.findAdminAuctionList(status, keyword, PageRequest.of(0, 20, Sort.by("endAt")));
+	}
+
+	private List<String> adminTitles(Page<AdminAuctionListResponse> page) {
+		return page.getContent().stream().map(AdminAuctionListResponse::title).toList();
 	}
 
 	// ===== 헬퍼 =====
