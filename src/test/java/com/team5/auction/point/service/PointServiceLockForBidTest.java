@@ -29,7 +29,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 
-/** lockForBid (계약서 2.1). 유저 조회와 내역 저장은 목으로 두고, 잔액과 저장된 내역을 확인한다 */
+/** lockForBid (계약서 2.1). tryLockForBid (계약서 9.3) 유저 조회와 내역 저장은 목으로 두고, 잔액과 저장된 내역을 확인한다 */
 @ExtendWith(MockitoExtension.class)
 class PointServiceLockForBidTest {
 
@@ -127,6 +127,39 @@ class PointServiceLockForBidTest {
         assertThatThrownBy(() -> pointService.lockForBid(AUCTION_ID, 3L, 12_000, null, 0))
                 .isInstanceOf(IllegalStateException.class);
         then(balanceHistoryRepository).should(never()).save(any());
+    }
+
+    @Test
+    void tryLockForBid는_사용_가능_포인트가_모자라면_false이고_아무것도_바뀌지_않는다() {
+        User prevBidder = user(2L, 100_000);
+        prevBidder.lock(12_000);
+        User bidder = user(3L, 10_000);
+        given(entityManager.find(User.class, 2L)).willReturn(prevBidder);
+        given(entityManager.find(User.class, 3L)).willReturn(bidder);
+
+        boolean result = pointService.tryLockForBid(AUCTION_ID, 3L, 15_000, 2L, 12_000);
+
+        assertThat(result).isFalse();
+        assertBalance(bidder, 10_000, 0);
+        assertBalance(prevBidder, 88_000, 12_000);
+        then(balanceHistoryRepository).should(never()).save(any());
+        then(entityManager).should().refresh(bidder, LockModeType.PESSIMISTIC_WRITE); // 잠근 뒤에 판단했다
+    }
+
+    @Test
+    void tryLockForBid는_포인트가_충분하면_true이고_새_입찰자는_묶고_이전_입찰자는_풀어_준다() {
+        User prevBidder = user(2L, 100_000);
+        prevBidder.lock(12_000);
+        User bidder = user(3L, 100_000);
+        given(entityManager.find(User.class, 2L)).willReturn(prevBidder);
+        given(entityManager.find(User.class, 3L)).willReturn(bidder);
+
+        boolean result = pointService.tryLockForBid(AUCTION_ID, 3L, 15_000, 2L, 12_000);
+
+        assertThat(result).isTrue();
+        assertBalance(bidder, 85_000, 15_000);
+        assertBalance(prevBidder, 100_000, 0);
+        then(balanceHistoryRepository).should(times(2)).save(any());
     }
 
     /** id와 사용 가능 포인트를 채운 테스트용 회원. id는 원래 DB가 채우는 값이라 직접 넣는다 */
