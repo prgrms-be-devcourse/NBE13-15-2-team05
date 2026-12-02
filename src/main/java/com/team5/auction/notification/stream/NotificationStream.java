@@ -12,6 +12,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import com.team5.auction.common.stream.UserStreamSender;
 import com.team5.auction.notification.event.NotificationCreatedEvent;
 import com.team5.auction.user.event.UserWithdrawnEvent;
 

@@ -22,6 +22,7 @@ import org.springframework.web.method.support.ModelAndViewContainer;
 
 import com.team5.auction.common.entity.RefType;
 import com.team5.auction.common.security.LoginUser;
+import com.team5.auction.common.stream.UserStreamSender;
 import com.team5.auction.notification.controller.NotificationController;
 import com.team5.auction.notification.domain.NotificationType;
 import com.team5.auction.notification.dto.NotificationResponse;

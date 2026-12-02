@@ -1,4 +1,4 @@
-package com.team5.auction.notification.stream;
+package com.team5.auction.common.stream;
 
 /**
  * 회원의 실시간 연결(알림 스트림, {@code /api/notifications/stream})로 이벤트를 보낸다 (계약서 9.7).
