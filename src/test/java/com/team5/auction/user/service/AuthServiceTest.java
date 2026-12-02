@@ -24,6 +24,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.*;
@@ -237,6 +238,30 @@ class AuthServiceTest {
         given(userRepository.findById(USER_ID)).willReturn(Optional.empty());
 
         assertErrorCode(() -> authService.reissue("old-refresh"), UserErrorCode.REFRESH_TOKEN_INVALID);
+        thenNoTokenIssued();
+    }
+
+    @Test
+    void 탈퇴한_회원이면_재발급은_USER_WITHDRAWN_새_토큰을_발급하지_않는다() {
+        // 다른 기기에 남은 refresh 토큰으로 재발급을 시도하는 상황 (R-78)
+        User withdrawn = storedUser(Role.USER);
+        withdrawn.withdraw(LocalDateTime.now());
+        given(jwtTokenProvider.parseRefresh("other-device-refresh")).willReturn(USER_ID);
+        given(refreshTokenStore.consume("other-device-refresh")).willReturn(Optional.of(USER_ID));
+        given(userRepository.findById(USER_ID)).willReturn(Optional.of(withdrawn));
+
+        assertErrorCode(() -> authService.reissue("other-device-refresh"), UserErrorCode.USER_WITHDRAWN);
+        thenNoTokenIssued();
+        // 막히면서 이 토큰은 Redis에서도 지워진다 (다시 보내면 REFRESH_TOKEN_INVALID)
+        then(refreshTokenStore).should().consume("other-device-refresh");
+    }
+
+    @Test
+    void 탈퇴하면_이메일이_익명화돼_원래_이메일로_로그인하면_LOGIN_FAILED() {
+        // 로그인은 따로 처리하지 않는다. 익명화로 findByEmail이 회원을 찾지 못한다 (R-78)
+        given(userRepository.findByEmail("user@test.com")).willReturn(Optional.empty());
+
+        assertErrorCode(() -> authService.login(loginRequest), UserErrorCode.LOGIN_FAILED);
         thenNoTokenIssued();
     }
 
