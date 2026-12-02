@@ -38,7 +38,7 @@ import com.team5.auction.notification.service.NotificationService;
 import com.team5.auction.notification.stream.NotificationStream;
 import com.team5.auction.user.domain.Role;
 
-/** 알림 API: 토큰의 회원으로 조회·읽음 처리·실시간 구독, 기본 정렬, 에러 응답 */
+/** 알림 API: 토큰의 회원으로 조회·유형 필터·읽음 처리·전체 읽음·삭제·실시간 구독, 기본 정렬, 에러 응답 */
 @WebMvcTest(NotificationController.class)
 @Import({SecurityConfig.class, SecurityErrorHandler.class, JwtTokenProvider.class})
 @TestPropertySource(properties = {
@@ -62,7 +62,7 @@ class NotificationControllerTest {
 	void 내_알림_목록을_최신순_20개로_조회한다() throws Exception {
 		NotificationResponse item = new NotificationResponse(3L, NotificationType.OUTBID, "'맥북' 경매에 더 높은 입찰이 들어왔습니다.",
 			RefType.AUCTION, 10L, false, LocalDateTime.of(2026, 11, 27, 12, 0));
-		given(notificationService.getMyNotifications(eq(USER_ID), any())).willReturn(new PageImpl<>(List.of(item)));
+		given(notificationService.getMyNotifications(eq(USER_ID), isNull(), any())).willReturn(new PageImpl<>(List.of(item)));
 
 		mockMvc.perform(get("/api/notifications").header(HttpHeaders.AUTHORIZATION, bearer()))
 			.andExpect(status().isOk())
@@ -74,9 +74,56 @@ class NotificationControllerTest {
 			.andExpect(jsonPath("$.data.totalElements").value(1));
 
 		ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
-		then(notificationService).should().getMyNotifications(eq(USER_ID), pageable.capture());
+		then(notificationService).should().getMyNotifications(eq(USER_ID), isNull(), pageable.capture());
 		assertThat(pageable.getValue().getPageSize()).isEqualTo(20);
 		assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.DESC, "id"));
+	}
+
+	@Test
+	void 유형을_주면_그_유형으로_조회한다() throws Exception {
+		given(notificationService.getMyNotifications(eq(USER_ID), eq(NotificationType.OUTBID), any()))
+			.willReturn(new PageImpl<>(List.of()));
+
+		mockMvc.perform(get("/api/notifications").param("type", "OUTBID").header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(status().isOk());
+
+		then(notificationService).should().getMyNotifications(eq(USER_ID), eq(NotificationType.OUTBID), any());
+	}
+
+	@Test
+	void 없는_유형이면_400_INVALID_INPUT() throws Exception {
+		mockMvc.perform(get("/api/notifications").param("type", "NOPE").header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+
+		then(notificationService).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 전체_읽음은_바뀐_개수를_돌려준다() throws Exception {
+		given(notificationService.markAllRead(USER_ID)).willReturn(3);
+
+		mockMvc.perform(patch("/api/notifications/read-all").header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.updatedCount").value(3));
+	}
+
+	@Test
+	void 삭제는_토큰의_회원으로_호출하고_204() throws Exception {
+		mockMvc.perform(delete("/api/notifications/{id}", 3L).header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(status().isNoContent());
+
+		then(notificationService).should().delete(USER_ID, 3L);
+	}
+
+	@Test
+	void 남의_알림이나_없는_알림을_삭제하면_404() throws Exception {
+		willThrow(new BusinessException(NotificationErrorCode.NOTIFICATION_NOT_FOUND))
+			.given(notificationService).delete(USER_ID, 99L);
+
+		mockMvc.perform(delete("/api/notifications/{id}", 99L).header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.error.code").value("NOTIFICATION_NOT_FOUND"));
 	}
 
 	@Test
