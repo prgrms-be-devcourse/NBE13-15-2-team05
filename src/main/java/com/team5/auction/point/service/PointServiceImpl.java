@@ -64,6 +64,12 @@ public class PointServiceImpl implements PointService {
 
 	@Override
 	@Transactional(propagation = Propagation.MANDATORY)
+	public boolean tryLockForBid(Long auctionId, Long bidderId, long amount, @Nullable Long prevBidderId, long prevAmount) {
+		throw new UnsupportedOperationException("구현 예정 (계약서 9.3참고)");
+	}
+
+	@Override
+	@Transactional(propagation = Propagation.MANDATORY)
 	public void unlockBid(Long auctionId, Long userId, long amount) {
 		// 운영자가 경매를 강제 취소하면 최고 입찰자의 홀딩을 푼다 (R-61)
 		User user = lockUser(userId);
