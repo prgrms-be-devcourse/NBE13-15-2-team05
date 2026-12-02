@@ -19,6 +19,8 @@ public record SignupRequest(
 
         @NotBlank(message = "닉네임을 입력해주세요.")
         @Size(min = 2, max = 30, message = "닉네임은 2자 이상 30자 이하여야 합니다.")
+        @Pattern(regexp = ValidationPatterns.WITHDRAWN_NICKNAME,
+                message = ValidationPatterns.WITHDRAWN_NICKNAME_MESSAGE)
         String nickname,
 
         @NotBlank(message = "전화번호를 입력해주세요.")

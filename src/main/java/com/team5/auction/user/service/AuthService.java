@@ -90,6 +90,11 @@ public class AuthService {
         User user = userRepository.findById(userId)
                 .orElseThrow(()-> new BusinessException(UserErrorCode.REFRESH_TOKEN_INVALID));
 
+        // 탈퇴 회원은 토큰 재발급 불가. 다른 기기에서 재발급 요청을 막음, consume으로 원래 리프레시는 삭제
+        if(user.isWithdrawn()){
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+        }
+
         return issueTokens(user);
     }
 
