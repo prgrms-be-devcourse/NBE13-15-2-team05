@@ -110,8 +110,13 @@ public class AuctionService {
     }
 
     //경매 목록 조회
-    public Page<AuctionListResponse> getAuctions(Long categoryId, AuctionStatus status, Pageable pageable) {
-        return auctionRepository.findAuctionList(categoryId, status, pageable);
+    public Page<AuctionListResponse> getAuctions(Long categoryId, AuctionStatus status, String keyword, Pageable pageable) {
+        if (keyword != null && keyword.isBlank()) {
+            keyword = null;
+        } else if (keyword != null) {
+            keyword = keyword.strip();
+        }
+        return auctionRepository.findAuctionList(categoryId, status, keyword, pageable);
     }
 
     //유저 경매 목록 조회

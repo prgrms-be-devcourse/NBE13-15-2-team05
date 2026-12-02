@@ -244,6 +244,40 @@ class AuctionServiceTest {
 		assertThat(saved.getImages()).hasSize(10);
 	}
 
+	// ===== 경매 목록 (키워드) =====
+
+	@Test
+	void 목록_조회시_키워드의_앞뒤_공백을_지우고_넘긴다() {
+		PageRequest pageable = PageRequest.of(0, 20);
+		given(auctionRepository.findAuctionList(any(), any(), any(), any())).willReturn(Page.empty());
+
+		auctionService.getAuctions(1L, AuctionStatus.ACTIVE, "  맥북 프로  ", pageable);
+
+		then(auctionRepository).should().findAuctionList(1L, AuctionStatus.ACTIVE, "맥북 프로", pageable);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"", "   ", "\t"})
+	void 목록_조회시_키워드가_비어_있으면_null로_넘긴다(String keyword) {
+		PageRequest pageable = PageRequest.of(0, 20);
+		given(auctionRepository.findAuctionList(any(), any(), any(), any())).willReturn(Page.empty());
+
+		auctionService.getAuctions(null, AuctionStatus.ACTIVE, keyword, pageable);
+
+		then(auctionRepository).should().findAuctionList(null, AuctionStatus.ACTIVE, null, pageable);
+	}
+
+	@Test
+	void 목록_조회시_키워드가_null이어도_예외없이_조회한다() {
+		PageRequest pageable = PageRequest.of(0, 20);
+		Page<AuctionListResponse> expected = new PageImpl<>(List.of());
+		given(auctionRepository.findAuctionList(null, AuctionStatus.ACTIVE, null, pageable)).willReturn(expected);
+
+		Page<AuctionListResponse> result = auctionService.getAuctions(null, AuctionStatus.ACTIVE, null, pageable);
+
+		assertThat(result).isSameAs(expected);
+	}
+
 	// ===== 내 판매 목록 =====
 
 	@Test
@@ -354,7 +388,7 @@ class AuctionServiceTest {
 
 	/** DB에 저장된 것처럼 id가 채워진 경매. 이미지 2장, 연장 꺼짐 */
 	private Auction savedAuction() {
-		given(seller.getNickname()).willReturn("판매자");
+		given(seller.displayName()).willReturn("판매자");
 		given(category.getId()).willReturn(10L);
 		given(category.getName()).willReturn("전자기기");
 		return buildAuction();
@@ -399,7 +433,7 @@ class AuctionServiceTest {
 		given(newCategory.getId()).willReturn(20L);
 		given(newCategory.getName()).willReturn("도서");
 		given(categoryRepository.findById(20L)).willReturn(Optional.of(newCategory));
-		given(seller.getNickname()).willReturn("판매자");
+		given(seller.displayName()).willReturn("판매자");
 		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
 		AuctionUpdateRequest request = new AuctionUpdateRequest(20L, null, null, null, null,
 			List.of("https://example.com/new.jpg"));
@@ -746,7 +780,7 @@ class AuctionServiceTest {
 
 	/** 응답(AuctionResponse.of)을 만들 때 읽는 판매자·카테고리 값 */
 	private void givenResponseStubs() {
-		given(seller.getNickname()).willReturn("판매자");
+		given(seller.displayName()).willReturn("판매자");
 		given(category.getId()).willReturn(10L);
 		given(category.getName()).willReturn("전자기기");
 	}

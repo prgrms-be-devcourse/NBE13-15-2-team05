@@ -37,16 +37,19 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 		join a.category c
 		where a.status = :status
 		  and (:categoryId is null or c.id = :categoryId)
+				  and (:keyword is null or a.title like concat('%', :keyword, '%'))
 		""",
 		countQuery = """
 		select count(a)
 		from Auction a
 		where a.status = :status
 		  and (:categoryId is null or a.category.id = :categoryId)
+				  and (:keyword is null or a.title like concat('%', :keyword, '%'))
 		""")
 	Page<AuctionListResponse> findAuctionList(
 		@Param("categoryId") Long categoryId,
 		@Param("status") AuctionStatus status,
+		@Param("keyword") String keyword,
 		Pageable pageable);
 
 	@Query(value = """

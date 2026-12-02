@@ -124,6 +124,83 @@ class AuctionRepositoryTest {
 		assertThat(titles(failed)).containsExactly("F");
 	}
 
+	// ===== 키워드 검색 =====
+	// setUp의 A~F 제목은 한 글자라 키워드 테스트용 경매를 따로 추가한다.
+
+	@Test
+	void 키워드가_제목_어디에든_포함된_경매만_조회한다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> page = findList(null, AuctionStatus.ACTIVE, "맥북", Sort.by("endAt"));
+
+		// 앞(맥북 프로), 중간(중고 맥북 에어), 뒤(애플 맥북) 모두 걸린다
+		assertThat(titles(page)).containsExactly("맥북 프로 16", "중고 맥북 에어", "애플 맥북");
+		assertThat(page.getTotalElements()).isEqualTo(3);
+	}
+
+	@Test
+	void 키워드가_없으면_제목_조건_없이_조회한다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> page = findList(null, AuctionStatus.ACTIVE, null, Sort.by("endAt"));
+
+		assertThat(page.getTotalElements()).isEqualTo(9);   // A~E 5건 + 키워드용 ACTIVE 4건
+	}
+
+	@Test
+	void 키워드와_일치하는_경매가_없으면_빈_목록을_돌려준다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> page = findList(null, AuctionStatus.ACTIVE, "갤럭시", Sort.by("endAt"));
+
+		assertThat(page.getContent()).isEmpty();
+		assertThat(page.getTotalElements()).isZero();
+	}
+
+	@Test
+	void 키워드는_카테고리_상태_조건과_함께_적용된다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> electronicsActive = findList(electronics.getId(), AuctionStatus.ACTIVE, "맥북", Sort.by("endAt"));
+		Page<AuctionListResponse> failed = findList(null, AuctionStatus.FAILED, "맥북", Sort.by("endAt"));
+
+		assertThat(titles(electronicsActive)).containsExactly("맥북 프로 16", "중고 맥북 에어");
+		assertThat(titles(failed)).containsExactly("맥북 유찰");
+	}
+
+	@Test
+	void 키워드_검색의_전체_건수도_키워드_기준이다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> first = auctionRepository.findAuctionList(null, AuctionStatus.ACTIVE, "맥북",
+			PageRequest.of(0, 2, Sort.by("endAt")));
+
+		// countQuery에도 키워드 조건이 있어야 전체 건수가 9가 아니라 3이 된다
+		assertThat(titles(first)).containsExactly("맥북 프로 16", "중고 맥북 에어");
+		assertThat(first.getTotalElements()).isEqualTo(3);
+		assertThat(first.getTotalPages()).isEqualTo(2);
+		assertThat(first.hasNext()).isTrue();
+	}
+
+	/**
+	 * 키워드 검색용 경매를 추가합니다. 마감은 모두 A~F보다 빨라 마감순 정렬에서 맨 앞에 옵니다.
+	 * "맥북"이 들어간 ACTIVE 3건(전자기기 2, 의류 1), FAILED 1건, 들어가지 않은 ACTIVE 1건.
+	 */
+	private void saveKeywordAuctions() {
+		Category electronicsRef = em.getReference(Category.class, electronics.getId());
+		Category clothesRef = em.getReference(Category.class, clothes.getId());
+		User sellerRef = em.getReference(User.class, seller.getId());
+
+		saveAuction(sellerRef, electronicsRef, "맥북 프로 16", AuctionStatus.ACTIVE, NOW.plusHours(1), NOW.minusDays(1), 1_000_000);
+		saveAuction(sellerRef, electronicsRef, "중고 맥북 에어", AuctionStatus.ACTIVE, NOW.plusHours(2), NOW.minusDays(1), 500_000);
+		saveAuction(sellerRef, clothesRef, "애플 맥북", AuctionStatus.ACTIVE, NOW.plusHours(3), NOW.minusDays(1), 30_000);
+		saveAuction(sellerRef, electronicsRef, "아이패드", AuctionStatus.ACTIVE, NOW.plusHours(4), NOW.minusDays(1), 400_000);
+		saveAuction(sellerRef, electronicsRef, "맥북 유찰", AuctionStatus.FAILED, NOW.minusHours(1), NOW.minusDays(2), 700_000);
+
+		em.flush();
+		em.clear();
+	}
+
 	// ===== 정렬 (docs/API_컨트롤러별_작업.md: endAt,asc · createdAt,desc · currentPrice,asc|desc) =====
 
 	@Test
@@ -165,8 +242,8 @@ class AuctionRepositoryTest {
 		PageRequest firstPage = PageRequest.of(0, 3, Sort.by("endAt"));
 		PageRequest secondPage = PageRequest.of(1, 3, Sort.by("endAt"));
 
-		Page<AuctionListResponse> first = auctionRepository.findAuctionList(electronics.getId(), AuctionStatus.ACTIVE, firstPage);
-		Page<AuctionListResponse> second = auctionRepository.findAuctionList(electronics.getId(), AuctionStatus.ACTIVE, secondPage);
+		Page<AuctionListResponse> first = auctionRepository.findAuctionList(electronics.getId(), AuctionStatus.ACTIVE, null, firstPage);
+		Page<AuctionListResponse> second = auctionRepository.findAuctionList(electronics.getId(), AuctionStatus.ACTIVE, null, secondPage);
 
 		assertThat(titles(first)).containsExactly("A", "C", "D");
 		assertThat(first.getTotalElements()).isEqualTo(4);
@@ -379,7 +456,11 @@ class AuctionRepositoryTest {
 	}
 
 	private Page<AuctionListResponse> findList(Long categoryId, AuctionStatus status, Sort sort) {
-		return auctionRepository.findAuctionList(categoryId, status, PageRequest.of(0, 20, sort));
+		return findList(categoryId, status, null, sort);
+	}
+
+	private Page<AuctionListResponse> findList(Long categoryId, AuctionStatus status, String keyword, Sort sort) {
+		return auctionRepository.findAuctionList(categoryId, status, keyword, PageRequest.of(0, 20, sort));
 	}
 
 	private List<String> titles(Page<AuctionListResponse> page) {
