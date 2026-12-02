@@ -17,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.*;
@@ -210,6 +211,39 @@ class UserServiceTest {
         assertErrorCode(() -> userService.updateMe(USER_ID, request(null, null, null, true)),
                 UserErrorCode.ADDRESS_REQUIRED_WHILE_LOCKED);
         assertThat(user.hasAddress()).isTrue();
+    }
+
+    // ----- 탈퇴 회원 (R-78) -----
+
+    @Test
+    void 탈퇴한_회원이면_수정은_USER_WITHDRAWN_아무것도_바뀌지_않는다() {
+        // 탈퇴 후 만료 전까지 남은 액세스 토큰으로 수정을 시도하는 상황
+        User withdrawn = storedUser();
+        withdrawn.withdraw(LocalDateTime.now());
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(withdrawn));
+
+        assertErrorCode(() -> userService.updateMe(USER_ID, request("새닉네임", "010-5555-6666", address, null)),
+                UserErrorCode.USER_WITHDRAWN);
+
+        // 익명화 상태 그대로: 개인정보가 다시 저장되지 않는다
+        assertThat(withdrawn.getNickname()).isEqualTo(User.WITHDRAWN_PREFIX + USER_ID);
+        assertThat(withdrawn.getPhone()).isNull();
+        assertThat(withdrawn.hasAddress()).isFalse();
+        then(userRepository).should(never()).findByNickname(any());
+        then(userRepository).should(never()).flush();
+    }
+
+    @Test
+    void 탈퇴한_회원도_내_정보_조회는_할_수_있고_닉네임은_익명화_값이다() {
+        // 거절 대상은 쓰기 요청뿐이다 (계약서 9.1)
+        User withdrawn = storedUser();
+        withdrawn.withdraw(LocalDateTime.now());
+        given(userRepository.findById(USER_ID)).willReturn(Optional.of(withdrawn));
+
+        MeResponse response = userService.me(USER_ID);
+
+        assertThat(response.nickname()).isEqualTo(User.WITHDRAWN_PREFIX + USER_ID);
+        assertThat(response.address()).isNull();
     }
 
     private void assertErrorCode(ThrowingCallable call, UserErrorCode expected) {

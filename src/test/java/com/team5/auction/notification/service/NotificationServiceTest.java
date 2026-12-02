@@ -26,7 +26,7 @@ import com.team5.auction.notification.repository.NotificationRepository;
 import com.team5.auction.user.domain.User;
 import com.team5.auction.user.repository.UserRepository;
 
-/** 알림 목록·읽음 처리를 실제 DB로 확인: 내 알림만, 최신순, 남의 알림은 404 */
+/** 알림 목록·읽음 처리·유형 필터·전체 읽음·삭제를 실제 DB로 확인: 내 알림만, 최신순, 남의 알림은 404 */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 class NotificationServiceTest {
@@ -62,7 +62,7 @@ class NotificationServiceTest {
 		notificationService.send(other.getId(), NotificationType.OUTBID, "남의 알림", RefType.AUCTION, 10L);
 		notificationService.send(me.getId(), NotificationType.AUCTION_WON, "두 번째", RefType.TRADE, 100L);
 
-		Page<NotificationResponse> result = notificationService.getMyNotifications(me.getId(), LATEST);
+		Page<NotificationResponse> result = notificationService.getMyNotifications(me.getId(), null, LATEST);
 
 		assertThat(result.getContent())
 			.extracting(NotificationResponse::message)
@@ -79,7 +79,7 @@ class NotificationServiceTest {
 
 		notificationService.markRead(me.getId(), id);
 
-		assertThat(notificationService.getMyNotifications(me.getId(), LATEST).getContent())
+		assertThat(notificationService.getMyNotifications(me.getId(), null, LATEST).getContent())
 			.singleElement()
 			.satisfies(n -> assertThat(n.read()).isTrue());
 	}
@@ -112,6 +112,66 @@ class NotificationServiceTest {
 			.isInstanceOf(BusinessException.class)
 			.extracting("errorCode")
 			.isEqualTo(NotificationErrorCode.NOTIFICATION_NOT_FOUND);
+	}
+
+	@Test
+	void 유형을_주면_그_유형의_내_알림만_보여준다() {
+		notificationService.send(me.getId(), NotificationType.OUTBID, "밀림1", RefType.AUCTION, 10L);
+		notificationService.send(me.getId(), NotificationType.AUCTION_WON, "낙찰", RefType.TRADE, 100L);
+		notificationService.send(other.getId(), NotificationType.OUTBID, "남의 밀림", RefType.AUCTION, 10L);
+		notificationService.send(me.getId(), NotificationType.OUTBID, "밀림2", RefType.AUCTION, 11L);
+
+		Page<NotificationResponse> result = notificationService.getMyNotifications(me.getId(), NotificationType.OUTBID, LATEST);
+
+		assertThat(result.getContent())
+			.extracting(NotificationResponse::message)
+			.containsExactly("밀림2", "밀림1");
+		assertThat(result.getTotalElements()).isEqualTo(2);
+	}
+
+	@Test
+	void 전체_읽음은_안_읽은_내_알림만_바꾸고_개수를_돌려준다() {
+		Long alreadyRead = sendToMe();
+		notificationService.markRead(me.getId(), alreadyRead);
+		var firstReadAt = notificationRepository.findById(alreadyRead).map(Notification::getReadAt).orElseThrow();
+		notificationService.send(me.getId(), NotificationType.OUTBID, "안 읽음1", RefType.AUCTION, 10L);
+		notificationService.send(me.getId(), NotificationType.OUTBID, "안 읽음2", RefType.AUCTION, 10L);
+		notificationService.send(other.getId(), NotificationType.OUTBID, "남의 알림", RefType.AUCTION, 10L);
+
+		int updated = notificationService.markAllRead(me.getId());
+
+		assertThat(updated).isEqualTo(2);
+		assertThat(notificationService.getMyNotifications(me.getId(), null, LATEST).getContent())
+			.allSatisfy(n -> assertThat(n.read()).isTrue());
+		assertThat(notificationRepository.findById(alreadyRead).map(Notification::getReadAt)).contains(firstReadAt);
+		assertThat(notificationService.getMyNotifications(other.getId(), null, LATEST).getContent())
+			.singleElement()
+			.satisfies(n -> assertThat(n.read()).isFalse());
+	}
+
+	@Test
+	void 안_읽은_알림이_없으면_전체_읽음은_0() {
+		assertThat(notificationService.markAllRead(me.getId())).isZero();
+	}
+
+	@Test
+	void 내_알림을_삭제하면_실제로_지워진다() {
+		Long id = sendToMe();
+
+		notificationService.delete(me.getId(), id);
+
+		assertThat(notificationRepository.findById(id)).isEmpty();
+	}
+
+	@Test
+	void 남의_알림을_삭제하면_404_NOTIFICATION_NOT_FOUND이고_남아_있다() {
+		Long id = sendToMe();
+
+		assertThatThrownBy(() -> notificationService.delete(other.getId(), id))
+			.isInstanceOf(BusinessException.class)
+			.extracting("errorCode")
+			.isEqualTo(NotificationErrorCode.NOTIFICATION_NOT_FOUND);
+		assertThat(notificationRepository.findById(id)).isPresent();
 	}
 
 	private Long sendToMe() {
