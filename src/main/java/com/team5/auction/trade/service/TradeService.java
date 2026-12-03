@@ -13,7 +13,7 @@ import com.team5.auction.user.domain.User;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
-import java.time.LocalDateTime;
+import java.time.LocalDate;
 
 /** 거래. 담당: 거래 (계약서 5장) */
 public interface TradeService {
@@ -92,7 +92,7 @@ public interface TradeService {
 	 * [from, to) 기간의 거래 통계를 집계합니다. 운영자 통계용.
 	 * 거래 건수·거래액은 tradedAt, 수수료 수익은 confirmedAt, 취소 건수는 canceledAt 기준입니다.
 	 */
-	TradeStats getStats(LocalDateTime from, LocalDateTime to);
+	TradeStats getStats(LocalDate from, LocalDate to);
 
 	/**
 	 * 판매자로 진행 중인(PAID·SHIPPED) 거래가 있는지 확인합니다. 회원 탈퇴 가능 여부 확인용. (R-74)

@@ -29,6 +29,7 @@ import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.user.domain.User;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -201,15 +202,17 @@ public class TradeServiceImpl implements TradeService {
 	}
 
 	@Override
-	public TradeStats getStats(LocalDateTime from, LocalDateTime to) {
+	public TradeStats getStats(LocalDate from, LocalDate to) {
 		// [from, to) 기간 통계
+		LocalDateTime start = from.atStartOfDay();
+		LocalDateTime end = to.plusDays(1).atStartOfDay();
 		// 거래 건수·거래액은 낙찰 시각(tradedAt) 기준
-		long tradeCount = tradeRepository.countTradedBetween(from, to);
-		long tradeAmount = tradeRepository.sumPriceTradedBetween(from, to);
+		long tradeCount = tradeRepository.countTradedBetween(start, end);
+		long tradeAmount = tradeRepository.sumPriceTradedBetween(start, end);
 		// 수수료 수익은 구매확정 시각(confirmedAt) 기준
-		long feeRevenue = tradeRepository.sumFeeConfirmedBetween(from, to);
+		long feeRevenue = tradeRepository.sumFeeConfirmedBetween(start, end);
 		// 취소 건수는 취소 시각(canceledAt) 기준
-		long canceledCount = tradeRepository.countCanceledBetween(from, to);
+		long canceledCount = tradeRepository.countCanceledBetween(start, end);
 
 		return TradeStats.of(tradeCount, tradeAmount, feeRevenue, canceledCount);
 	}

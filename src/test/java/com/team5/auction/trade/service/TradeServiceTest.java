@@ -261,7 +261,7 @@ class TradeServiceTest {
 		void 판매자가_조회하면_구매자_연락처와_수수료_정산금을_준다() {
 			// given
 			participantTrade();
-			given(buyer.getNickname()).willReturn("구매자");
+			given(buyer.displayName()).willReturn("구매자");
 			given(buyer.getPhone()).willReturn("010-1111-1111");
 
 			// when
@@ -280,7 +280,7 @@ class TradeServiceTest {
 		void 구매자가_조회하면_판매자_연락처를_주고_수수료_정산금은_숨긴다() {
 			// given
 			participantTrade();
-			given(seller.getNickname()).willReturn("판매자");
+			given(seller.displayName()).willReturn("판매자");
 			given(seller.getPhone()).willReturn("010-2222-2222");
 
 			// when

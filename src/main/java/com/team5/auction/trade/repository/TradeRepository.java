@@ -48,10 +48,10 @@ public interface TradeRepository extends JpaRepository<Trade, Long> {
 
     boolean existsBySeller_IdAndStatusIn(Long id, Collection<TradeStatus> statuses);
 
-    @EntityGraph(attributePaths = "auction")
+    @EntityGraph(attributePaths = {"auction", "buyer", "seller"})
     Page<Trade> findByStatus(TradeStatus status, Pageable pageable);
 
-    @EntityGraph(attributePaths = "auction")
+    @EntityGraph(attributePaths = {"auction", "buyer", "seller"})
     Page<Trade> findAllBy(Pageable pageable);
 
 

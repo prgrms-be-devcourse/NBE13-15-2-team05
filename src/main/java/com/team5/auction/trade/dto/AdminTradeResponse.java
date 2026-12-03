@@ -13,15 +13,15 @@ public record AdminTradeResponse(
         String sellerNickname,
         Long price,
         TradeStatus status,
-        LocalDateTime tradeAt
+        LocalDateTime tradedAt
 ) {
     public static AdminTradeResponse from (Trade trade) {
         return new AdminTradeResponse(
                 trade.getId(),
                 trade.getAuction().getId(),
                 trade.getAuction().getTitle(),
-                trade.getBuyer().getNickname(),
-                trade.getSeller().getNickname(),
+                trade.getBuyer().displayName(),
+                trade.getSeller().displayName(),
                 trade.getPrice(),
                 trade.getStatus(),
                 trade.getTradedAt()
