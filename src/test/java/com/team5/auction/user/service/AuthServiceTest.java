@@ -286,7 +286,7 @@ class AuthServiceTest {
         given(userRepository.findByNickname("새닉네임")).willReturn(Optional.empty());
 
         assertThat(authService.checkNickname("새닉네임", null)).isTrue();
-        assertThat(authService.checkNickname("새닉네임", new LoginUser(USER_ID, Role.USER))).isTrue();
+        assertThat(authService.checkNickname("새닉네임", USER_ID)).isTrue();
     }
 
     @Test
@@ -294,19 +294,19 @@ class AuthServiceTest {
         // R-72: 내 정보 수정 화면에서 닉네임을 그대로 두고 확인해도 "사용 중"이 나오지 않아야 한다
         given(userRepository.findByNickname("경매왕")).willReturn(Optional.of(storedUser(Role.USER)));
 
-        assertThat(authService.checkNickname("경매왕", new LoginUser(USER_ID, Role.USER))).isTrue();
+        assertThat(authService.checkNickname("경매왕", USER_ID)).isTrue();
     }
 
     @Test
     void 다른_회원이_쓰는_닉네임이면_사용할_수_없다() {
         given(userRepository.findByNickname("경매왕")).willReturn(Optional.of(storedUser(Role.USER)));
 
-        assertThat(authService.checkNickname("경매왕", new LoginUser(99L, Role.USER))).isFalse();
+        assertThat(authService.checkNickname("경매왕", 99L)).isFalse();
     }
 
     @Test
     void 비로그인이면_누군가_쓰는_닉네임은_사용할_수_없고_NPE가_나지_않는다() {
-        // loginUser가 null이어도 loginUser.id()를 부르지 않아야 한다 (500 방지)
+        // userId가 null이어도 user.getId().equals(null)은 false라 NPE 없이 끝난다 (500 방지)
         given(userRepository.findByNickname("경매왕")).willReturn(Optional.of(storedUser(Role.USER)));
 
         assertThat(authService.checkNickname("경매왕", null)).isFalse();

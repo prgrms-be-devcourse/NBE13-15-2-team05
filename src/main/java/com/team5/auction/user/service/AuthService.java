@@ -105,13 +105,13 @@ public class AuthService {
     }
 
     @Transactional(readOnly = true)
-    public boolean checkNickname(String nickname, LoginUser loginUser){
+    public boolean checkNickname(String nickname, Long userId){
         User user = userRepository.findByNickname(nickname).orElse(null);
         // 닉네임 중복 환인. 없는 경우와 로그인 사용자의 현재 닉네임이면 true
         if(user==null){
             return true;
         }
-        return loginUser != null && user.getId().equals(loginUser.id());
+        return user.getId().equals(userId);
     }
 
     // 레디스에서 리프레시 토큰을 지움

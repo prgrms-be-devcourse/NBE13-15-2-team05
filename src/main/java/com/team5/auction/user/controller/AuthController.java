@@ -89,6 +89,7 @@ public class AuthController {
             @Pattern(regexp = ValidationPatterns.WITHDRAWN_NICKNAME,
                     message = ValidationPatterns.WITHDRAWN_NICKNAME_MESSAGE)
             String nickname, @AuthenticationPrincipal LoginUser loginUser){
-        return ApiResponse.ok(AvailableResponse.of(authService.checkNickname(nickname, loginUser)));
+        Long userId = loginUser==null ? null : loginUser.id();
+        return ApiResponse.ok(AvailableResponse.of(authService.checkNickname(nickname, userId)));
     }
 }

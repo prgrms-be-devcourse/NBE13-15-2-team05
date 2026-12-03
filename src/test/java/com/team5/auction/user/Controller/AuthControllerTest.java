@@ -252,7 +252,7 @@ class AuthControllerTest {
     }
 
     @Test
-    void 토큰_없이_닉네임을_확인하면_loginUser는_null로_서비스에_전달된다() throws Exception {
+    void 토큰_없이_닉네임을_확인하면_userId는_null로_서비스에_전달된다() throws Exception {
         // 비로그인(회원가입 화면)이 이 API의 가장 흔한 사용 경우라 500이 나면 안 된다
         given(authService.checkNickname(eq("경매왕"), isNull())).willReturn(false);
 
@@ -264,17 +264,17 @@ class AuthControllerTest {
     }
 
     @Test
-    void 토큰이_있으면_그_사용자가_서비스에_전달된다() throws Exception {
+    void 토큰이_있으면_토큰의_userId가_서비스에_전달된다() throws Exception {
         // R-72: 로그인 사용자는 자기 현재 닉네임을 넣으면 available: true
         given(jwtTokenProvider.parse("access-token")).willReturn(new LoginUser(7L, Role.USER));
-        given(authService.checkNickname("경매왕", new LoginUser(7L, Role.USER))).willReturn(true);
+        given(authService.checkNickname("경매왕", 7L)).willReturn(true);
 
         mockMvc.perform(get("/api/auth/check-nickname").param("nickname", "경매왕")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer access-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.available").value(true));
 
-        then(authService).should().checkNickname("경매왕", new LoginUser(7L, Role.USER));
+        then(authService).should().checkNickname("경매왕", 7L);
     }
 
     @Test
