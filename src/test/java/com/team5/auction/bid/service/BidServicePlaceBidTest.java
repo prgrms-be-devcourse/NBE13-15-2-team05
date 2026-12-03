@@ -27,6 +27,7 @@ import com.team5.auction.bid.dto.BidResultResponse;
 import com.team5.auction.bid.event.BidPlacedEvent;
 import com.team5.auction.bid.event.OutbidEvent;
 import com.team5.auction.bid.exception.BidErrorCode;
+import com.team5.auction.bid.repository.AutoBidRepository;
 import com.team5.auction.bid.repository.BidRepository;
 import com.team5.auction.common.config.TimeConfig;
 import com.team5.auction.common.entity.Address;
@@ -61,6 +62,8 @@ class BidServicePlaceBidTest {
 	private TradeService tradeService;
 	@Mock
 	private ApplicationEventPublisher eventPublisher;
+	@Mock
+	private AutoBidRepository autoBidRepository;
 
 	private BidService bidService;
 
@@ -72,8 +75,11 @@ class BidServicePlaceBidTest {
 	void setUp() {
 		Clock clock = Clock.fixed(NOW.atZone(TimeConfig.ZONE).toInstant(), TimeConfig.ZONE);
 		BidUnitPolicy unitPolicy = currentPrice -> 1_000;
+		// 걸린 자동입찰이 없는 경우다. autoBidRepository 목은 빈 목록을 돌려준다 (자동입찰은 BidServiceAutoBidTest)
+		AutoBidProcessor autoBidProcessor = new AutoBidProcessor(autoBidRepository, bidRepository, unitPolicy,
+			pointService, eventPublisher);
 		bidService = new BidService(bidRepository, auctionRepository, userRepository, unitPolicy,
-			pointService, tradeService, clock, eventPublisher);
+			pointService, tradeService, autoBidProcessor, clock, eventPublisher);
 	}
 
 	@Test
