@@ -11,6 +11,9 @@ import com.team5.auction.bid.domain.AutoBidStatus;
 
 public interface AutoBidRepository extends JpaRepository<AutoBid, Long> {
 
+	/** 같은 경매에 이미 ACTIVE 자동입찰이 있는지 (R-100) */
+	boolean existsByAuctionIdAndBidderIdAndStatus(Long auctionId, Long bidderId, AutoBidStatus status);
+
 	/** 가장 최근에 건 자동입찰 (R-100 조회) */
 	Optional<AutoBid> findFirstByAuctionIdAndBidderIdOrderByIdDesc(Long auctionId, Long bidderId);
 
