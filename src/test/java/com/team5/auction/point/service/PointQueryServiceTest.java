@@ -22,7 +22,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.never;
 
 /** getBalanceHistories (C4). 저장소는 목으로 두고, 내역이 응답으로 바뀌는지와 페이지 정보가 유지되는지 확인한다 */
 @ExtendWith(MockitoExtension.class)
@@ -50,11 +53,23 @@ class PointQueryServiceTest {
         given(balanceHistoryRepository.findByUserId(USER_ID, pageable))
                 .willReturn(new PageImpl<>(List.of(history), pageable, 21));
 
-        Page<BalanceHistoryResponse> result = pointQueryService.getBalanceHistories(USER_ID, pageable);
+        Page<BalanceHistoryResponse> result = pointQueryService.getBalanceHistories(USER_ID, null, pageable);
 
         assertThat(result.getContent()).containsExactly(new BalanceHistoryResponse(3L, BalanceHistoryType.BID_LOCK,
                 12_000, 88_000, 12_000, RefType.AUCTION, 10L, createdAt));
         assertThat(result.getNumber()).isEqualTo(1);
         assertThat(result.getTotalElements()).isEqualTo(21);
+    }
+
+    @Test
+    void 유형을_주면_그_유형의_내역만_조회한다() {  // R-134
+        Pageable pageable = PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "id"));
+        given(balanceHistoryRepository.findByUserIdAndType(USER_ID, BalanceHistoryType.CHARGE, pageable))
+                .willReturn(Page.empty(pageable));
+
+        pointQueryService.getBalanceHistories(USER_ID, BalanceHistoryType.CHARGE, pageable);
+
+        then(balanceHistoryRepository).should().findByUserIdAndType(USER_ID, BalanceHistoryType.CHARGE, pageable);
+        then(balanceHistoryRepository).should(never()).findByUserId(any(), any());
     }
 }
