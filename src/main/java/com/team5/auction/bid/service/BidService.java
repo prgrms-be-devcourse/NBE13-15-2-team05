@@ -65,7 +65,7 @@ public class BidService {
 			throw new BusinessException(BidErrorCode.AUCTION_CLOSED);
 		}
 
-		// 2. 입찰 자격 (R-10, R-11, R-19)
+		// 2. 입찰 자격 (R-10, R-11, R-19, R-78)
 		User bidder = userRepository.findById(bidderId)
 			.orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
 		validateBidder(auction, bidder);
@@ -90,6 +90,12 @@ public class BidService {
 		pointService.lockForBid(auctionId, bidderId, price,
 			prevBidder == null ? null : prevBidder.getId(),
 			prevBidder == null ? 0 : prevAmount);
+		// 탈퇴 여부를 잠근 뒤의 최신 값으로 한 번 더 확인한다 (R-78, 계약서 9.1).
+		// lockForBid가 같은 영속성 컨텍스트의 bidder를 FOR UPDATE로 다시 읽으므로, 2번 검증 직후 탈퇴가 커밋됐으면 여기서 보인다.
+		// 던지면 4번 경매 반영과 홀딩이 함께 롤백된다. 입찰이 먼저 잠갔으면 탈퇴 쪽이 묶인 포인트를 보고 거절한다
+		if (bidder.isWithdrawn()) {
+			throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+		}
 		Bid bid = bidRepository.save(Bid.create(auction, bidder, price, now));
 
 		// 6. 즉시구매가 도달 시 낙찰·거래 생성 (R-40, R-42)
@@ -163,6 +169,10 @@ public class BidService {
 	}
 
 	private void validateBidder(Auction auction, User bidder) {
+		// 탈퇴 후 남은 액세스 토큰으로 온 요청을 막는다 (R-78). 즉시구매도 이 경로를 지난다
+		if (bidder.isWithdrawn()) {
+			throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+		}
 		if (auction.isSeller(bidder.getId())) {
 			throw new BusinessException(BidErrorCode.SELF_BID_NOT_ALLOWED);
 		}

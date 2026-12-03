@@ -29,6 +29,7 @@ import com.team5.auction.bid.dto.MyBidResponse;
 import com.team5.auction.bid.repository.BidRepository;
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.user.domain.User;
+import com.team5.auction.user.domain.UserStatus;
 
 /** 입찰 조회 3종. 저장소는 목으로 두고 응답 변환과 공개 범위(R-18)를 확인한다. */
 @ExtendWith(MockitoExtension.class)
@@ -105,7 +106,35 @@ class BidServiceQueryTest {
 		Page<AdminBidResponse> result = bidService.getBidsForAdmin(AUCTION_ID, pageable);
 
 		assertThat(result.getContent()).containsExactly(
-			new AdminBidResponse(100L, 12_000, BID_AT, new AdminBidResponse.Bidder(1L, "나", "me@test.com")));
+			new AdminBidResponse(100L, 12_000, BID_AT, false, new AdminBidResponse.Bidder(1L, "나", "me@test.com")));
+	}
+
+	@Test
+	void 운영자_입찰_내역은_자동입찰_여부를_보여준다() {
+		// R-106: 자동입찰이 대신 한 입찰은 auto = true
+		Bid autoBid = bid(101L, me, 13_000);
+		ReflectionTestUtils.setField(autoBid, "auto", true);
+		given(auctionRepository.existsById(AUCTION_ID)).willReturn(true);
+		given(bidRepository.findWithBidderByAuctionId(AUCTION_ID, pageable)).willReturn(page(autoBid));
+
+		Page<AdminBidResponse> result = bidService.getBidsForAdmin(AUCTION_ID, pageable);
+
+		assertThat(result.getContent()).extracting(AdminBidResponse::auto).containsExactly(true);
+	}
+
+	@Test
+	void 운영자_입찰_내역에서_탈퇴_회원은_탈퇴한_회원으로_보인다() {
+		// R-79: 닉네임은 displayName()으로 내보낸다
+		User withdrawn = user(3L, "withdrawn_3", "withdrawn_3@deleted.local");
+		ReflectionTestUtils.setField(withdrawn, "status", UserStatus.WITHDRAWN);
+		given(auctionRepository.existsById(AUCTION_ID)).willReturn(true);
+		given(bidRepository.findWithBidderByAuctionId(AUCTION_ID, pageable))
+			.willReturn(page(bid(102L, withdrawn, 14_000)));
+
+		Page<AdminBidResponse> result = bidService.getBidsForAdmin(AUCTION_ID, pageable);
+
+		assertThat(result.getContent()).extracting(r -> r.bidder().nickname())
+			.containsExactly(User.WITHDRAWN_DISPLAY_NAME);
 	}
 
 	@Test
