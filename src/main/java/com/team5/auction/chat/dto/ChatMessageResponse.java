@@ -12,7 +12,7 @@ public record ChatMessageResponse(
         String content,
         LocalDateTime sentAt
 ) {
-    public static ChatMessageResponse of (ChatMessage message, Long viewerId, LocalDateTime sentAt) {
+    public static ChatMessageResponse of (ChatMessage message, Long viewerId) {
         Long senderId = message.getSender().getId();
 
         return new ChatMessageResponse(
@@ -20,7 +20,7 @@ public record ChatMessageResponse(
                 senderId,
                 senderId.equals(viewerId),
                 message.getContent(),
-                sentAt
+                message.getCreatedAt()  // 메시지가 저장된 시각 = 보낸 시각
         );
     }
 }

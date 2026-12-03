@@ -9,9 +9,9 @@ public record ChatMessageListResponse(
         List<ChatMessageResponse> messages,
         boolean hasMore
 ) {
-    public static ChatMessageListResponse of (List<ChatMessage> messages, Long viewerId, boolean hasMore, LocalDateTime sentAt) {
+    public static ChatMessageListResponse of (List<ChatMessage> messages, Long viewerId, boolean hasMore) {
         List<ChatMessageResponse> responses = messages.stream()
-                .map(message -> ChatMessageResponse.of(message, viewerId, sentAt))
+                .map(message -> ChatMessageResponse.of(message, viewerId))
                 .toList();
 
         return new ChatMessageListResponse(responses, hasMore);
