@@ -1,6 +1,8 @@
 package com.team5.auction.chat.domain;
 
+import com.team5.auction.chat.exception.ChatErrorCode;
 import com.team5.auction.common.entity.BaseEntity;
+import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.user.domain.User;
 
 import jakarta.persistence.Column;
@@ -44,8 +46,11 @@ public class ChatMessage extends BaseEntity {
 	@Column(nullable = false, length = MAX_LENGTH)
 	private String content;
 
-	/** 길이 검증(1~1,000자, R-123)은 요청 DTO에서 한다 */
+	/** 빈 메시지·1,000자 초과면 CHAT_MESSAGE_INVALID (R-123) */
 	public static ChatMessage create(ChatRoom room, User sender, String content) {
+		if (content == null || content.isBlank() || content.length() > MAX_LENGTH) {
+			throw new BusinessException(ChatErrorCode.CHAT_MESSAGE_INVALID);
+		}
 		ChatMessage message = new ChatMessage();
 		message.room = room;
 		message.sender = sender;
