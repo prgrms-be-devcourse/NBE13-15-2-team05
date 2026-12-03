@@ -6,6 +6,7 @@ import static org.mockito.BDDMockito.*;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
@@ -690,8 +691,8 @@ class TradeServiceTest {
 			given(auction.getSeller()).willReturn(seller);
 			given(auction.getId()).willReturn(10L);
 			given(auction.getTitle()).willReturn("테스트 경매");
-			given(buyer.getNickname()).willReturn("구매자");
-			given(seller.getNickname()).willReturn("판매자");
+			given(buyer.displayName()).willReturn("구매자");
+			given(seller.displayName()).willReturn("판매자");
 			Address address = new Address("홍길동", "010-1234-5678", "12345", "서울시", "101호");
 			Fee fee = new Fee(new BigDecimal("0.05"), 2_500L, 47_500L);
 			Trade trade = Trade.create(auction, buyer, TradeType.BID_WIN, 50_000L, fee, address, NOW, SHIP_DEADLINE_DAYS);
@@ -723,13 +724,17 @@ class TradeServiceTest {
 
 		@Test
 		void 기간별_집계를_모아_반환한다() {
-			LocalDateTime from = NOW.minusDays(1);
-			given(tradeRepository.countTradedBetween(from, NOW)).willReturn(3L);
-			given(tradeRepository.sumPriceTradedBetween(from, NOW)).willReturn(150_000L);
-			given(tradeRepository.sumFeeConfirmedBetween(from, NOW)).willReturn(5_000L);
-			given(tradeRepository.countCanceledBetween(from, NOW)).willReturn(1L);
+			// 12/1 ~ 12/2 조회는 12/1 00:00 ~ 12/3 00:00으로 집계한다 (끝 날짜 포함)
+			LocalDate from = LocalDate.of(2026, 12, 1);
+			LocalDate to = LocalDate.of(2026, 12, 2);
+			LocalDateTime start = LocalDateTime.of(2026, 12, 1, 0, 0);
+			LocalDateTime end = LocalDateTime.of(2026, 12, 3, 0, 0);
+			given(tradeRepository.countTradedBetween(start, end)).willReturn(3L);
+			given(tradeRepository.sumPriceTradedBetween(start, end)).willReturn(150_000L);
+			given(tradeRepository.sumFeeConfirmedBetween(start, end)).willReturn(5_000L);
+			given(tradeRepository.countCanceledBetween(start, end)).willReturn(1L);
 
-			TradeStats stats = tradeService.getStats(from, NOW);
+			TradeStats stats = tradeService.getStats(from, to);
 
 			assertThat(stats).isEqualTo(new TradeStats(3L, 150_000L, 5_000L, 1L));
 		}
