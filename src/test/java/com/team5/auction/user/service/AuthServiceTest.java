@@ -7,10 +7,8 @@ import com.team5.auction.common.security.LoginUser;
 import com.team5.auction.common.security.RefreshTokenStore;
 import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.domain.User;
-import com.team5.auction.user.dto.LoginRequest;
-import com.team5.auction.user.dto.SignupRequest;
-import com.team5.auction.user.dto.SignupResponse;
-import com.team5.auction.user.dto.TokenResponse;
+import com.team5.auction.user.dto.*;
+import com.team5.auction.user.event.UserWithdrawnEvent;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -19,20 +17,40 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
+
+    @Mock
+    private WithdrawalChecker withdrawalChecker;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
+    /**
+     * 진짜 시계 대신 고정된 시계를 넣습니다. @Spy로 두면 @InjectMocks가 생성자에 이 객체를 넣어줍니다.
+     * 서울 시간 2026-12-03 10:00:00 으로 고정 → withdrawnAt이 정확히 이 값인지 확인할 수 있습니다.
+     */
+    @Spy
+    private Clock clock = Clock.fixed(Instant.parse("2026-12-03T01:00:00Z"), ZoneId.of("Asia/Seoul"));
+
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 3, 10, 0, 0);
 
     private static final Long USER_ID = 7L;
 
@@ -334,5 +352,133 @@ class AuthServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(expected);
+    }
+
+    @Test
+    void 탈퇴하면_상태가_바뀌고_개인정보가_익명화된다() {
+        User user = givenWithdrawableUser();
+
+        authService.withdraw(USER_ID, withdrawRequest, "refresh-token");
+
+        assertThat(user.isWithdrawn()).isTrue();
+        assertThat(user.getWithdrawnAt()).isEqualTo(NOW); // Clock 빈의 서울 시간 (계약서 1.5)
+        assertThat(user.getEmail()).isEqualTo("withdrawn_7");
+        assertThat(user.getNickname()).isEqualTo("withdrawn_7");
+        assertThat(user.getPhone()).isNull();
+        assertThat(user.hasAddress()).isFalse();
+        assertThat(user.displayName()).isEqualTo(User.WITHDRAWN_DISPLAY_NAME);
+    }
+
+    @Test
+    void 탈퇴하면_잠금_조회를_쓰고_탈퇴_가능_여부를_검사한다() {
+        // 탈퇴 중에 같은 회원의 입찰이 끼어들지 못하도록 잠금 조회를 써야 합니다.
+        User user = givenWithdrawableUser();
+
+        authService.withdraw(USER_ID, withdrawRequest, "refresh-token");
+
+        then(userRepository).should().findByIdForUpdate(USER_ID);
+        then(userRepository).should(never()).findById(any());
+        then(withdrawalChecker).should().validateWithdrawable(user);
+    }
+
+    @Test
+    void 탈퇴하면_요청한_refresh_토큰을_지우고_UserWithdrawnEvent를_발행한다() {
+        givenWithdrawableUser();
+
+        authService.withdraw(USER_ID, withdrawRequest, "refresh-token");
+
+        then(refreshTokenStore).should().delete("refresh-token");
+        then(eventPublisher).should().publishEvent(new UserWithdrawnEvent(USER_ID));
+    }
+
+    @Test
+    void refresh_쿠키가_없어도_탈퇴는_진행된다() {
+        // 빈 값 처리는 RefreshTokenStore.delete()가 담당합니다.
+        User user = givenWithdrawableUser();
+
+        authService.withdraw(USER_ID, withdrawRequest, null);
+
+        assertThat(user.isWithdrawn()).isTrue();
+        then(refreshTokenStore).should().delete(null);
+        then(eventPublisher).should().publishEvent(new UserWithdrawnEvent(USER_ID));
+    }
+
+    @Test
+    void 회원이_없으면_USER_NOT_FOUND() {
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.empty());
+
+        assertErrorCode(() -> authService.withdraw(USER_ID, withdrawRequest, "refresh-token"),
+                UserErrorCode.USER_NOT_FOUND);
+        then(withdrawalChecker).should(never()).validateWithdrawable(any());
+    }
+
+    @Test
+    void 이미_탈퇴한_회원이면_USER_WITHDRAWN_비밀번호도_확인하지_않는다() {
+        // 탈퇴 후에도 만료 전 액세스 토큰이 남아 있으면 다시 요청할 수 있습니다. (R-78)
+        User withdrawn = storedUser(Role.USER);
+        withdrawn.withdraw(NOW);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(withdrawn));
+
+        assertErrorCode(() -> authService.withdraw(USER_ID, withdrawRequest, "refresh-token"),
+                UserErrorCode.USER_WITHDRAWN);
+        then(passwordEncoder).should(never()).matches(any(), any());
+        then(withdrawalChecker).should(never()).validateWithdrawable(any());
+        then(eventPublisher).should(never()).publishEvent(any(UserWithdrawnEvent.class));
+    }
+
+    @Test
+    void 비밀번호가_틀리면_PASSWORD_MISMATCH_탈퇴하지_않는다() {
+        User user = storedUser(Role.USER);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
+        given(passwordEncoder.matches("password123", "{bcrypt}encoded")).willReturn(false);
+
+        assertErrorCode(() -> authService.withdraw(USER_ID, withdrawRequest, "refresh-token"),
+                UserErrorCode.PASSWORD_MISMATCH);
+        then(withdrawalChecker).should(never()).validateWithdrawable(any());
+        thenNotWithdrawn(user);
+    }
+
+    @Test
+    void 비밀번호가_72바이트를_넘으면_비교하지_않고_PASSWORD_MISMATCH() {
+        // BCrypt는 72바이트 뒤를 무시하므로, 앞부분만 맞는 긴 비밀번호가 통과하지 않게 합니다.
+        User user = storedUser(Role.USER);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
+        String longPassword = "가".repeat(25); // 한글 25자 = UTF-8 75바이트
+
+        assertErrorCode(() -> authService.withdraw(USER_ID, new WithdrawRequest(longPassword), "refresh-token"),
+                UserErrorCode.PASSWORD_MISMATCH);
+        then(passwordEncoder).should(never()).matches(any(), any());
+        thenNotWithdrawn(user);
+    }
+
+    @Test
+    void 탈퇴할_수_없는_상태면_checker의_예외가_그대로_나가고_탈퇴하지_않는다() {
+        // 판매 중인 경매, 진행 중인 거래, 묶인 포인트 등 (R-74). 실제 검사는 WithdrawalCheckerImpl 담당
+        User user = givenWithdrawableUser();
+        willThrow(new BusinessException(UserErrorCode.WITHDRAW_ACTIVE_AUCTION))
+                .given(withdrawalChecker).validateWithdrawable(user);
+
+        assertErrorCode(() -> authService.withdraw(USER_ID, withdrawRequest, "refresh-token"),
+                UserErrorCode.WITHDRAW_ACTIVE_AUCTION);
+        thenNotWithdrawn(user);
+    }
+
+
+    private final WithdrawRequest withdrawRequest = new WithdrawRequest("password123");
+
+    /** 잠금 조회로 회원을 찾고 비밀번호가 맞는 상황 */
+    private User givenWithdrawableUser() {
+        User user = storedUser(Role.USER);
+        given(userRepository.findByIdForUpdate(USER_ID)).willReturn(Optional.of(user));
+        given(passwordEncoder.matches("password123", "{bcrypt}encoded")).willReturn(true);
+        return user;
+    }
+
+    /** 탈퇴 처리가 하나도 일어나지 않았는지 확인합니다. */
+    private void thenNotWithdrawn(User user) {
+        assertThat(user.isWithdrawn()).isFalse();
+        assertThat(user.getEmail()).isEqualTo("user@test.com");
+        then(refreshTokenStore).should(never()).delete(any());
+        then(eventPublisher).should(never()).publishEvent(any(UserWithdrawnEvent.class));
     }
 }

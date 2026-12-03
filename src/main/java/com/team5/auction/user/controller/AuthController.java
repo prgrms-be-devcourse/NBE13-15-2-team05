@@ -92,4 +92,18 @@ public class AuthController {
         Long userId = loginUser==null ? null : loginUser.id();
         return ApiResponse.ok(AvailableResponse.of(authService.checkNickname(nickname, userId)));
     }
+
+    @Operation(summary = "회원탈퇴")
+    @PostMapping("/withdraw")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void withdraw(
+            @AuthenticationPrincipal LoginUser loginUser,
+            @Valid @RequestBody WithdrawRequest request,
+            @CookieValue(name = "refreshToken", required = false) String refreshToken,
+            HttpServletResponse response
+            ){
+        this.authService.withdraw(loginUser.id(), request, refreshToken);
+        this.cookieAuthWriter.clearRefresh(response);
+    }
+
 }
