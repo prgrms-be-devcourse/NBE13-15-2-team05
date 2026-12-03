@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.team5.auction.auction.domain.Auction;
@@ -83,6 +84,23 @@ public class AutoBidService {
 		autoBidRepository.findFirstByAuctionIdAndBidderIdAndStatusOrderByIdDesc(auctionId, userId, AutoBidStatus.ACTIVE)
 			.orElseThrow(() -> new BusinessException(BidErrorCode.AUTO_BID_NOT_FOUND))
 			.cancel();
+	}
+
+	/**
+	 * 경매가 끝나면 걸린 자동입찰을 모두 ENDED로 (R-111, 계약서 9.4).
+	 * 경매 쪽 커밋 후 리스너에서 부르므로 새 트랜잭션을 연다 (계약서 6.2)
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public void endAll(Long auctionId) {
+		autoBidRepository.findByAuctionIdAndStatusOrderByMaxAmountDescIdAsc(auctionId, AutoBidStatus.ACTIVE)
+			.forEach(AutoBid::end);
+	}
+
+	/** 탈퇴한 회원의 자동입찰을 모두 CANCELED로 (R-113, 계약서 9.2) */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public void cancelAll(Long userId) {
+		autoBidRepository.findByBidderIdAndStatus(userId, AutoBidStatus.ACTIVE)
+			.forEach(AutoBid::cancel);
 	}
 
 	/** 자격은 일반 입찰과 같고, 최고 입찰자도 걸 수 있다 (R-101, R-78) */
