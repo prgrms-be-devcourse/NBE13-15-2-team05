@@ -98,6 +98,22 @@ public class AuthService {
         return issueTokens(user);
     }
 
+    @Transactional(readOnly = true)
+    public boolean checkEmail(String email){
+        // 이메일 중복 확인. 없는 경우 이메일 사용 가능
+        return userRepository.findByEmail(email).isEmpty();
+    }
+
+    @Transactional(readOnly = true)
+    public boolean checkNickname(String nickname, LoginUser loginUser){
+        User user = userRepository.findByNickname(nickname).orElse(null);
+        // 닉네임 중복 환인. 없는 경우와 로그인 사용자의 현재 닉네임이면 true
+        if(user==null){
+            return true;
+        }
+        return loginUser != null && user.getId().equals(loginUser.id());
+    }
+
     // 레디스에서 리프레시 토큰을 지움
     public void logout(String refreshToken) {
         refreshTokenStore.delete(refreshToken);
