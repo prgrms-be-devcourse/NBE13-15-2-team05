@@ -1,4 +1,4 @@
-package com.team5.auction.common.config;
+package com.team5.auction.image.config;
 
 import static org.assertj.core.api.Assertions.*;
 
