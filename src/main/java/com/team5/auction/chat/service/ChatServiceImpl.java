@@ -131,6 +131,22 @@ public class ChatServiceImpl implements ChatService{
     @Transactional
     @Override
     public void markAsRead(Long userId, Long tradeId, Long lastMessageId) {
-        throw new UnsupportedOperationException("미구현");
+        Trade trade = tradeRepository.findById(tradeId)
+                .orElseThrow(() -> new BusinessException(TradeErrorCode.TRADE_NOT_FOUND));
+
+        // 거래 당사자만 읽음 위치를 바꾼다. 운영자가 조회해도 읽음 위치는 그대로다 (R-121)
+        if (!trade.isParticipant(userId)) {
+            throw new BusinessException(ChatErrorCode.CHAT_NOT_PARTICIPANT);
+        }
+
+        // 방이 없으면(기능 전 거래) 읽을 메시지도 없으니 할 일이 없다
+        ChatRoom room = chatRoomRepository.findByTrade_Id(tradeId).orElse(null);
+        if (room == null) {
+            return;
+        }
+
+        // 구매자·판매자 중 내 읽음 위치만 갱신한다. 더 앞의 id로는 되돌리지 않는다 (R-124)
+        // 트랜잭션 안에서 바꾼 값은 변경 감지로 커밋 때 저장된다
+        room.markRead(userId, lastMessageId);
     }
 }
