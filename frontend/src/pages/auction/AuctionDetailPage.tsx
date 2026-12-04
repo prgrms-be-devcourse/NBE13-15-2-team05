@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/components/ui/dialog'
 import { Card, EmptyState } from '@/components/ui/misc'
 import { AuctionImage } from '@/features/auctions/AuctionCard'
+import { AutoBidCard } from '@/features/auctions/AutoBidCard'
 import { BidPanel } from '@/features/auctions/BidPanel'
 import { AuctionStatusBadge } from '@/features/auctions/status'
 import { useAuctionLive } from '@/features/auctions/useAuctionLive'
@@ -21,7 +22,7 @@ import { formatDateTime, relativeTime, won } from '@/lib/format'
 export function AuctionDetailPage() {
   const { id } = useParams()
   const auctionId = Number(id)
-  const { me, isAdmin } = useAuth()
+  const { me, isAdmin, isLoggedIn } = useAuth()
 
   const auction = useQuery({
     queryKey: ['auction', auctionId],
@@ -86,6 +87,7 @@ export function AuctionDetailPage() {
         <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <div className="space-y-4 lg:sticky lg:top-24">
             <BidPanel auction={a} iAmHighest={iAmHighest} flashKey={live.flashKey} extended={live.lastExtended} />
+            {isLoggedIn && !a.mine && a.status === 'ACTIVE' && <AutoBidCard auction={a} liveKey={live.flashKey} />}
             {a.mine && <SellerActions auctionId={a.id} editable={a.status === 'ACTIVE' && a.bidCount === 0} />}
             {isAdmin && !a.mine && <AdminActions auctionId={a.id} active={a.status === 'ACTIVE'} />}
           </div>
@@ -109,7 +111,7 @@ export function AuctionDetailPage() {
             </dl>
             <p className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-ink-muted">
               <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              마감 30분 안에 입찰이 들어오면 마감이 60분 늘어나요. 낙찰되면 거래가 만들어지고, 판매자가 3일 안에 송장을 입력해요.
+              마감 30분 안에 입찰이 들어오면 마감이 60분 늘어나요(자동입찰도 같아요). 낙찰되면 거래가 만들어지고, 판매자가 3일 안에 송장을 입력해요.
             </p>
           </section>
 

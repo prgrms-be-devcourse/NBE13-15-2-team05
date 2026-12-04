@@ -1,6 +1,7 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { PackageSearch, RefreshCw } from 'lucide-react'
+import { PackageSearch, RefreshCw, Search, X } from 'lucide-react'
 import { useAuth } from '@/auth/AuthProvider'
 import { LinkButton } from '@/components/layout/AppLayout'
 import { Button } from '@/components/ui/button'
@@ -8,6 +9,7 @@ import { EmptyState } from '@/components/ui/misc'
 import { LoadMore } from '@/components/ui/list'
 import { Select } from '@/components/ui/select'
 import { AuctionCard, AuctionCardSkeleton } from '@/features/auctions/AuctionCard'
+import { categoryFilterOptions, useCategoryTree } from '@/features/categories/useCategories'
 import { endpoints } from '@/lib/endpoints'
 
 const SORTS = [
@@ -19,12 +21,16 @@ const SORTS = [
 type Sort = (typeof SORTS)[number]['value']
 
 const PAGE_SIZE = 12
+/** 검색어는 2~50자 (R-130). 1자는 보내지 않고 안내만 한다 */
+const KEYWORD_MIN = 2
+const KEYWORD_MAX = 50
 
 export function HomePage() {
   const { isLoggedIn } = useAuth()
   const [params, setParams] = useSearchParams()
   const categoryId = params.get('category') ? Number(params.get('category')) : undefined
   const sort = (SORTS.find((s) => s.value === params.get('sort'))?.value ?? 'endAt,asc') as Sort
+  const keyword = params.get('q') ?? ''
 
   const update = (key: string, value: string | undefined) => {
     const next = new URLSearchParams(params)
@@ -33,11 +39,12 @@ export function HomePage() {
     setParams(next, { replace: true })
   }
 
-  const categories = useQuery({ queryKey: ['categories'], queryFn: endpoints.categories.list, staleTime: 5 * 60_000 })
+  const categories = useCategoryTree()
 
   const auctions = useInfiniteQuery({
-    queryKey: ['auctions', { categoryId, sort }],
-    queryFn: ({ pageParam }) => endpoints.auctions.list({ categoryId, status: 'ACTIVE', sort, page: pageParam, size: PAGE_SIZE }),
+    queryKey: ['auctions', { categoryId, sort, keyword }],
+    queryFn: ({ pageParam }) =>
+      endpoints.auctions.list({ categoryId, status: 'ACTIVE', keyword: keyword || undefined, sort, page: pageParam, size: PAGE_SIZE }),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.hasNext ? last.page + 1 : undefined),
     refetchInterval: 30_000,
@@ -70,14 +77,15 @@ export function HomePage() {
       </section>
 
       <div className="sticky top-16 z-20 -mx-4 mb-5 border-b border-line bg-canvas/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchBox value={keyword} onSubmit={(q) => update('q', q || undefined)} />
           <Select
             size="sm"
             aria-label="카테고리"
             className="min-w-0 flex-1 sm:w-48 sm:flex-none"
             value={categoryId ? String(categoryId) : ''}
             onChange={(e) => update('category', e.target.value || undefined)}
-            options={[{ value: '', label: '전체 카테고리' }, ...(categories.data ?? []).map((c) => ({ value: String(c.id), label: c.name }))]}
+            options={[{ value: '', label: '전체 카테고리' }, ...categoryFilterOptions(categories.data)]}
           />
           <Select
             size="sm"
@@ -92,7 +100,15 @@ export function HomePage() {
 
       <div className="mb-4 flex items-center justify-between">
         <p className="text-sm text-ink-muted">
-          진행 중인 경매 <b className="num text-ink">{total ?? '-'}</b>개
+          {keyword ? (
+            <>
+              ‘<b className="text-ink">{keyword}</b>’ 검색 결과 <b className="num text-ink">{total ?? '-'}</b>개
+            </>
+          ) : (
+            <>
+              진행 중인 경매 <b className="num text-ink">{total ?? '-'}</b>개
+            </>
+          )}
         </p>
         <Button variant="ghost" size="sm" onClick={() => auctions.refetch()} loading={auctions.isRefetching && !auctions.isFetchingNextPage}>
           {!auctions.isRefetching && <RefreshCw className="size-3.5" aria-hidden />}
@@ -115,12 +131,18 @@ export function HomePage() {
       ) : items.length === 0 ? (
         <EmptyState
           icon={<PackageSearch className="size-6" />}
-          title={categoryId ? '이 카테고리에는 진행 중인 경매가 없어요' : '진행 중인 경매가 아직 없어요'}
-          description="첫 경매를 등록하고 입찰을 받아 보세요."
+          title={keyword ? `‘${keyword}’에 맞는 경매가 없어요` : categoryId ? '이 카테고리에는 진행 중인 경매가 없어요' : '진행 중인 경매가 아직 없어요'}
+          description={keyword ? '다른 검색어로 찾거나 카테고리를 바꿔 보세요.' : '첫 경매를 등록하고 입찰을 받아 보세요.'}
           action={
-            <LinkButton to={isLoggedIn ? '/auctions/new' : '/login?next=/auctions/new'} variant="primary" size="md">
-              경매 등록하기
-            </LinkButton>
+            keyword || categoryId ? (
+              <Button variant="primary" onClick={() => setParams({}, { replace: true })}>
+                전체 경매 보기
+              </Button>
+            ) : (
+              <LinkButton to={isLoggedIn ? '/auctions/new' : '/login?next=/auctions/new'} variant="primary" size="md">
+                경매 등록하기
+              </LinkButton>
+            )
           }
         />
       ) : (
@@ -139,4 +161,59 @@ export function HomePage() {
 
 function Grid({ children }: { children: React.ReactNode }) {
   return <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">{children}</div>
+}
+
+/** 제목 검색. Enter로 찾고, 1자면 보내지 않고 바로 안내한다 (R-130) */
+function SearchBox({ value, onSubmit }: { value: string; onSubmit: (q: string) => void }) {
+  const [input, setInput] = useState(value)
+  const [hint, setHint] = useState<string | null>(null)
+  useEffect(() => setInput(value), [value])
+
+  return (
+    <form
+      role="search"
+      className="relative w-full sm:w-72"
+      onSubmit={(e) => {
+        e.preventDefault()
+        const q = input.trim()
+        if (q && q.length < KEYWORD_MIN) return setHint(`${KEYWORD_MIN}자 이상 입력해 주세요`)
+        setHint(null)
+        onSubmit(q)
+      }}
+    >
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-muted" aria-hidden />
+      <input
+        type="search"
+        aria-label="경매 제목 검색"
+        aria-describedby={hint ? 'search-hint' : undefined}
+        maxLength={KEYWORD_MAX}
+        placeholder="찾는 물건을 검색해 보세요"
+        value={input}
+        onChange={(e) => {
+          setInput(e.target.value)
+          setHint(null)
+        }}
+        className="h-9 w-full rounded-[10px] border border-line-strong bg-surface pr-8 pl-9 text-[13px] outline-none placeholder:text-ink-muted focus:border-accent focus:ring-3 focus:ring-accent/15 [&::-webkit-search-cancel-button]:hidden"
+      />
+      {input && (
+        <button
+          type="button"
+          aria-label="검색어 지우기"
+          onClick={() => {
+            setInput('')
+            setHint(null)
+            onSubmit('')
+          }}
+          className="absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded-full text-ink-muted hover:bg-subtle hover:text-ink"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+      {hint && (
+        <p id="search-hint" role="alert" className="absolute top-full left-0 mt-1 rounded-md bg-ink px-2 py-1 text-xs text-surface shadow-pop">
+          {hint}
+        </p>
+      )}
+    </form>
+  )
 }

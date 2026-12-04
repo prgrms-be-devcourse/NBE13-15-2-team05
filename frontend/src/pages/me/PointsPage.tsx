@@ -7,6 +7,7 @@ import { meQueryKey, useAuth } from '@/auth/AuthProvider'
 import { LoadMore } from '@/components/ui/list'
 import { Button } from '@/components/ui/button'
 import { Card, EmptyState, PageHeader, Skeleton, Stat } from '@/components/ui/misc'
+import { Segmented } from '@/components/ui/tabs'
 import { ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { endpoints } from '@/lib/endpoints'
@@ -25,11 +26,24 @@ const typeMeta: Record<BalanceHistoryType, { label: string; icon: typeof Wallet;
   SETTLE: { label: '판매 정산', icon: ArrowDownLeft, tone: 'bg-success-soft text-success', sign: '+' },
 }
 
+/** 유형 필터 (R-134). 자주 보는 것만 앞에 두고 나머지는 '전체'에서 본다 */
+const FILTERS: { value: 'ALL' | BalanceHistoryType; label: string }[] = [
+  { value: 'ALL', label: '전체' },
+  { value: 'CHARGE', label: '충전' },
+  { value: 'BID_LOCK', label: '묶임' },
+  { value: 'BID_UNLOCK', label: '해제' },
+  { value: 'PURCHASE', label: '결제' },
+  { value: 'SETTLE', label: '정산' },
+  { value: 'REFUND', label: '환불' },
+]
+
 export function PointsPage() {
   const { me } = useAuth()
+  const [filter, setFilter] = useState<'ALL' | BalanceHistoryType>('ALL')
+  const type = filter === 'ALL' ? undefined : filter
   const history = useInfiniteQuery({
-    queryKey: ['balance-histories'],
-    queryFn: ({ pageParam }) => endpoints.me.balanceHistories({ page: pageParam, size: 20 }),
+    queryKey: ['balance-histories', filter],
+    queryFn: ({ pageParam }) => endpoints.me.balanceHistories({ type, page: pageParam, size: 20 }),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.hasNext ? last.page + 1 : undefined),
   })
@@ -44,7 +58,10 @@ export function PointsPage() {
         <Stat label="묶인 포인트" value={points(me.lockedBalance)} sub="최고 입찰 중이거나 구매확정 전" />
       </div>
       <ChargeCard />
-      <h2 className="mt-8 mb-3 text-base font-bold">변동 내역</h2>
+      <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-bold">변동 내역</h2>
+        <Segmented items={FILTERS} value={filter} onChange={setFilter} className="scrollbar-none max-w-full overflow-x-auto" />
+      </div>
       <Card className="overflow-hidden">
         {history.isPending ? (
           <div className="space-y-3 p-4">
@@ -53,7 +70,11 @@ export function PointsPage() {
             ))}
           </div>
         ) : rows.length === 0 ? (
-          <EmptyState icon={<ReceiptText className="size-6" />} title="아직 변동 내역이 없어요" description="충전하거나 입찰하면 여기에 기록돼요." />
+          <EmptyState
+            icon={<ReceiptText className="size-6" />}
+            title={type ? `${typeMeta[type].label} 내역이 없어요` : '아직 변동 내역이 없어요'}
+            description={type ? '다른 유형을 골라 보세요.' : '충전하거나 입찰하면 여기에 기록돼요.'}
+          />
         ) : (
           <ul className="divide-y divide-line">
             {rows.map((h) => (
