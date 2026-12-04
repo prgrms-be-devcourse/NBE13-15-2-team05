@@ -27,4 +27,7 @@ public interface AutoBidRepository extends JpaRepository<AutoBid, Long> {
 	 */
 	@EntityGraph(attributePaths = "bidder")
 	List<AutoBid> findByAuctionIdAndStatusOrderByMaxAmountDescIdAsc(Long auctionId, AutoBidStatus status);
+
+	/** 탈퇴한 회원이 걸어 둔 자동입찰 (R-113) */
+	List<AutoBid> findByBidderIdAndStatus(Long bidderId, AutoBidStatus status);
 }

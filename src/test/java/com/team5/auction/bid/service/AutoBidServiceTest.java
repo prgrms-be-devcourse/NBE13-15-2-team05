@@ -201,6 +201,27 @@ class AutoBidServiceTest {
 		assertError(() -> autoBidService.cancel(AUCTION_ID, me.getId()), BidErrorCode.AUTO_BID_NOT_FOUND);
 	}
 
+	@Test
+	void 경매가_끝나면_걸린_자동입찰은_모두_ENDED() {
+		AutoBid a = autoBid(1L, highest, 20_000);
+		AutoBid b = autoBid(2L, me, 30_000);
+		givenActive(a, b);
+
+		autoBidService.endAll(AUCTION_ID);
+
+		assertThat(List.of(a.getStatus(), b.getStatus())).containsOnly(AutoBidStatus.ENDED);
+	}
+
+	@Test
+	void 탈퇴하면_걸린_자동입찰은_모두_CANCELED() {
+		AutoBid a = autoBid(1L, me, 20_000);
+		given(autoBidRepository.findByBidderIdAndStatus(me.getId(), AutoBidStatus.ACTIVE)).willReturn(List.of(a));
+
+		autoBidService.cancelAll(me.getId());
+
+		assertThat(a.getStatus()).isEqualTo(AutoBidStatus.CANCELED);
+	}
+
 	private void givenRegister(Auction auction, User user) {
 		givenAuctionAndUser(auction, user);
 		given(autoBidRepository.save(any(AutoBid.class))).willAnswer(invocation -> {
