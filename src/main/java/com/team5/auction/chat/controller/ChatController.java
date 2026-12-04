@@ -40,7 +40,7 @@ public class ChatController {
             @AuthenticationPrincipal LoginUser user,
             @PathVariable Long id,
             @RequestParam(required = false) Long before,
-            @RequestParam(defaultValue = "30") int size
+            @RequestParam(defaultValue = "30") @min(1) @max(100) int size
     ) {
         return ApiResponse.ok(chatService.getMessages(user.id(), user.role(), id, before, size));
     }
