@@ -23,7 +23,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.team5.auction.auction.domain.Auction;
+import com.team5.auction.bid.controller.AutoBidController;
 import com.team5.auction.bid.controller.BidController;
+import com.team5.auction.bid.service.AutoBidService;
 import com.team5.auction.bid.service.BidService;
 import com.team5.auction.common.exception.GlobalExceptionHandler;
 import com.team5.auction.common.security.LoginUser;
@@ -35,13 +37,15 @@ class BidExceptionHandlerTest {
 
 	@Mock
 	private BidService bidService;
+	@Mock
+	private AutoBidService autoBidService;
 
 	private MockMvc mockMvc;
 
 	@BeforeEach
 	void setUp() {
 		// 전역 처리기도 함께 등록해 Exception 처리보다 먼저 잡히는지까지 확인한다
-		mockMvc = MockMvcBuilders.standaloneSetup(new BidController(bidService))
+		mockMvc = MockMvcBuilders.standaloneSetup(new BidController(bidService), new AutoBidController(autoBidService))
 			.setControllerAdvice(new GlobalExceptionHandler(), new BidExceptionHandler())
 			.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
 			.build();
@@ -86,6 +90,18 @@ class BidExceptionHandlerTest {
 			.willThrow(new ObjectOptimisticLockingFailureException(Auction.class, 10L));
 
 		mockMvc.perform(post("/api/auctions/10/buy-now"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.error.code").value("BID_CONFLICT"));
+	}
+
+	@Test
+	void 자동입찰을_걸며_바로_입찰하다_version_충돌이_나도_409_BID_CONFLICT() throws Exception {
+		given(autoBidService.register(anyLong(), anyLong(), anyLong()))
+			.willThrow(new ObjectOptimisticLockingFailureException(Auction.class, 10L));
+
+		mockMvc.perform(post("/api/auctions/10/auto-bid")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"maxAmount\": 30000}"))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.error.code").value("BID_CONFLICT"));
 	}
