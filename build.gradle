@@ -51,4 +51,5 @@ dependencies {
 
 tasks.named('test') {
 	useJUnitPlatform()
+	systemProperty 'spring.profiles.active', 'test'   // 기본 프로필(local)의 시연용 데이터가 테스트 DB에 들어가지 않게 한다
 }

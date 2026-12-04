@@ -96,6 +96,11 @@ public class User extends BaseEntity {
 		return new User(email, password, nickname, phone, Role.USER);
 	}
 
+	/** 운영자. 가입 API가 없으므로 시연용 초기 데이터에서만 만든다 */
+	public static User createAdmin(String email, String password, String nickname, String phone){
+		return new User(email, password, nickname, phone, Role.ADMIN);
+	}
+
 	public void changeNickname(String nickname){
 		this.nickname = nickname;
 	}

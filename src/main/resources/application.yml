@@ -1,6 +1,8 @@
 spring:
   application:
     name: auction
+  profiles:
+    default: local            # 프로필을 안 정하면 local. 시연용 데이터(DemoDataInitializer)가 들어간다. 테스트는 build.gradle에서 test로 바꾼다
   jpa:
     open-in-view: false
     hibernate:
