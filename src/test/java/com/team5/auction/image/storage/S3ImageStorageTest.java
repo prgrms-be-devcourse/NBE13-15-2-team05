@@ -37,7 +37,7 @@ class S3ImageStorageTest {
 	private static final int S3_PORT = 8333;
 
 	@Container
-	static GenericContainer<?> seaweedfs = new GenericContainer<>(DockerImageName.parse("chrislusf/seaweedfs:latest"))
+	static GenericContainer<?> seaweedfs = new GenericContainer<>(DockerImageName.parse("chrislusf/seaweedfs:4.56"))
 		.withCopyFileToContainer(MountableFile.forHostPath("docker/seaweedfs/s3.json"), "/etc/seaweedfs/s3.json")
 		.withCommand("server", "-dir=/data", "-ip.bind=0.0.0.0", "-s3", "-s3.config=/etc/seaweedfs/s3.json")
 		.withExposedPorts(S3_PORT)
