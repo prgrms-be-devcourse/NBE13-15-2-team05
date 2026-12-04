@@ -511,6 +511,41 @@ class AuctionRepositoryTest {
 		return page.getContent().stream().map(AdminAuctionListResponse::title).toList();
 	}
 
+	// ===== 판매 중 경매 존재 여부 (existsBySellerIdAndStatus, R-74 탈퇴 판단) =====
+
+	@Test
+	void 판매자에게_지정한_상태의_경매가_있으면_true다() {
+		assertThat(auctionRepository.existsBySellerIdAndStatus(seller.getId(), AuctionStatus.ACTIVE)).isTrue();
+		assertThat(auctionRepository.existsBySellerIdAndStatus(seller.getId(), AuctionStatus.FAILED)).isTrue();
+	}
+
+	@Test
+	void 판매자에게_지정한_상태의_경매가_없으면_false다() {
+		assertThat(auctionRepository.existsBySellerIdAndStatus(seller.getId(), AuctionStatus.SOLD)).isFalse();
+	}
+
+	@Test
+	void 끝난_경매만_있는_판매자는_ACTIVE_조회에서_false다() {
+		User ended = User.createUser("ended@test.com", "password", "마감판매자", null);
+		em.persist(ended);
+		Category categoryRef = em.getReference(Category.class, electronics.getId());
+		saveAuction(ended, categoryRef, "S", AuctionStatus.SOLD, NOW.minusDays(1), NOW.minusDays(3), 10_000);
+		saveAuction(ended, categoryRef, "X", AuctionStatus.FAILED, NOW.minusDays(1), NOW.minusDays(3), 10_000);
+		em.clear();
+
+		assertThat(auctionRepository.existsBySellerIdAndStatus(ended.getId(), AuctionStatus.ACTIVE)).isFalse();
+	}
+
+	@Test
+	void 다른_판매자의_ACTIVE_경매는_세지_않는다() {
+		User noAuction = User.createUser("none@test.com", "password", "경매없음", null);
+		em.persist(noAuction);
+		em.flush();
+
+		// seller에게는 ACTIVE 경매가 5개 있지만, noAuction에게는 하나도 없다
+		assertThat(auctionRepository.existsBySellerIdAndStatus(noAuction.getId(), AuctionStatus.ACTIVE)).isFalse();
+	}
+
 	// ===== 헬퍼 =====
 
 	/** 컨트롤러 기본값과 같은 최신순(createdAt DESC)으로 내 판매 목록을 조회합니다. */
