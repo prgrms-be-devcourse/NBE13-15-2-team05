@@ -1,6 +1,7 @@
 package com.team5.auction.category.service;
 
 import com.team5.auction.category.domain.Category;
+import com.team5.auction.category.dto.CategoryCreateResponse;
 import com.team5.auction.category.dto.CategoryResponse;
 import com.team5.auction.category.dto.CategoryTreeResponse;
 import com.team5.auction.category.exception.CategoryErrorCode;
@@ -55,23 +56,37 @@ public class CategoryService {
                 .toList();
     }
 
-    /* 운영자 카테고리 등록같은 이름 있으면 CATEGORY_NAME_DUPLICATED */
+    /* 운영자 카테고리 등록. parentId가 없으면 대분류, 있으면 그 아래 소분류 (R-90, R-93, R-94) */
     @Transactional
-    public CategoryResponse create(String name) {
+    public CategoryCreateResponse create(String name, Long parentId) {
         String trimmed = name.strip();
-        if (categoryRepository.existsByName(trimmed)) {
+        if (parentId == null) {
+            if (categoryRepository.existsByParentIsNullAndName(trimmed)) {
+                throw new BusinessException(CategoryErrorCode.CATEGORY_NAME_DUPLICATED);
+            }
+            return CategoryCreateResponse.from(categoryRepository.save(Category.create(trimmed)));
+        }
+        Category parent = getById(parentId);                     // 없으면 CATEGORY_NOT_FOUND
+        Category child = Category.createChild(parent, trimmed);  // 부모가 소분류면 CATEGORY_DEPTH_EXCEEDED (R-90)
+        if (categoryRepository.countAuctionsByCategoryId(parentId) > 0) {
+            throw new BusinessException(CategoryErrorCode.CATEGORY_HAS_AUCTIONS);  // R-93
+        }
+        if (categoryRepository.existsByParentIdAndName(parentId, trimmed)) {
             throw new BusinessException(CategoryErrorCode.CATEGORY_NAME_DUPLICATED);
         }
-        Category category = categoryRepository.save(Category.create(trimmed));
-        return CategoryResponse.from(category);
+        return CategoryCreateResponse.from(categoryRepository.save(child));
     }
 
-    /* 운영자 카테고리 이름 수정. 이름 앞뒤 공백을 지우고 다른 카테고리가 쓰는 이름이면 CATEGORY_NAME_DUPLICATED */
+    /* 운영자 카테고리 이름 수정. 이름 앞뒤 공백을 지우고, 같은 부모 안에서 다른 카테고리가 쓰는 이름이면 CATEGORY_NAME_DUPLICATED (R-94) */
     @Transactional
     public CategoryResponse update(Long id, String name) {
         String trimmed = name.strip();
         Category category = getById(id);
-        if (categoryRepository.existsByNameAndIdNot(trimmed, id)) {
+        Long parentId = category.parentId();
+        boolean duplicated = (parentId == null)
+                ? categoryRepository.existsByParentIsNullAndNameAndIdNot(trimmed, id)
+                : categoryRepository.existsByParentIdAndNameAndIdNot(parentId, trimmed, id);
+        if (duplicated) {
             throw new BusinessException(CategoryErrorCode.CATEGORY_NAME_DUPLICATED);
         }
         category.rename(trimmed);

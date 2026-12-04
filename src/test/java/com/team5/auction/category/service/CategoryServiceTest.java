@@ -1,6 +1,7 @@
 package com.team5.auction.category.service;
 
 import com.team5.auction.category.domain.Category;
+import com.team5.auction.category.dto.CategoryCreateResponse;
 import com.team5.auction.category.dto.CategoryResponse;
 import com.team5.auction.category.dto.CategoryTreeResponse;
 import com.team5.auction.category.exception.CategoryErrorCode;
@@ -90,19 +91,80 @@ class CategoryServiceTest {
 
     @Test
     void 등록하면_저장하고_id와_이름을_돌려준다() {
-        given(categoryRepository.existsByName("전자기기")).willReturn(false);
+        given(categoryRepository.existsByParentIsNullAndName("전자기기")).willReturn(false);
         given(categoryRepository.save(any(Category.class))).willReturn(category(1L, "전자기기"));
 
-        CategoryResponse result = categoryService.create("전자기기");
+        CategoryCreateResponse result = categoryService.create("전자기기", null);
 
-        assertThat(result).isEqualTo(new CategoryResponse(1L, "전자기기"));
+        assertThat(result).isEqualTo(new CategoryCreateResponse(1L, "전자기기", null));
     }
 
     @Test
     void 같은_이름이_있으면_CATEGORY_NAME_DUPLICATED를_던지고_저장하지_않는다() {
-        given(categoryRepository.existsByName("전자기기")).willReturn(true);
+        given(categoryRepository.existsByParentIsNullAndName("전자기기")).willReturn(true);
 
-        assertThatThrownBy(() -> categoryService.create("전자기기"))
+        assertThatThrownBy(() -> categoryService.create("전자기기", null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(CategoryErrorCode.CATEGORY_NAME_DUPLICATED);
+        then(categoryRepository).should(never()).save(any());
+    }
+
+    @Test
+    void 부모를_주면_그_아래_소분류로_저장하고_parentId를_돌려준다() {
+        Category electronics = category(1L, "전자기기");
+        given(categoryRepository.findById(1L)).willReturn(Optional.of(electronics));
+        given(categoryRepository.countAuctionsByCategoryId(1L)).willReturn(0L);
+        given(categoryRepository.existsByParentIdAndName(1L, "노트북")).willReturn(false);
+        given(categoryRepository.save(any(Category.class))).willReturn(child(3L, electronics, "노트북"));
+
+        CategoryCreateResponse result = categoryService.create("노트북", 1L);
+
+        assertThat(result).isEqualTo(new CategoryCreateResponse(3L, "노트북", 1L));
+    }
+
+    @Test
+    void 없는_부모면_CATEGORY_NOT_FOUND를_던지고_저장하지_않는다() {
+        given(categoryRepository.findById(99L)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> categoryService.create("노트북", 99L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(CategoryErrorCode.CATEGORY_NOT_FOUND);
+        then(categoryRepository).should(never()).save(any());
+    }
+
+    @Test
+    void 소분류_아래에_만들면_CATEGORY_DEPTH_EXCEEDED를_던지고_저장하지_않는다() {
+        Category laptop = child(3L, category(1L, "전자기기"), "노트북");
+        given(categoryRepository.findById(3L)).willReturn(Optional.of(laptop));
+
+        assertThatThrownBy(() -> categoryService.create("게이밍", 3L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(CategoryErrorCode.CATEGORY_DEPTH_EXCEEDED);
+        then(categoryRepository).should(never()).save(any());
+    }
+
+    @Test
+    void 경매가_달린_부모면_CATEGORY_HAS_AUCTIONS를_던지고_저장하지_않는다() {
+        given(categoryRepository.findById(1L)).willReturn(Optional.of(category(1L, "전자기기")));
+        given(categoryRepository.countAuctionsByCategoryId(1L)).willReturn(1L);
+
+        assertThatThrownBy(() -> categoryService.create("노트북", 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(CategoryErrorCode.CATEGORY_HAS_AUCTIONS);
+        then(categoryRepository).should(never()).save(any());
+    }
+
+    @Test
+    void 같은_부모_아래_같은_이름이면_CATEGORY_NAME_DUPLICATED를_던지고_저장하지_않는다() {
+        given(categoryRepository.findById(1L)).willReturn(Optional.of(category(1L, "전자기기")));
+        given(categoryRepository.countAuctionsByCategoryId(1L)).willReturn(0L);
+        given(categoryRepository.existsByParentIdAndName(1L, "노트북")).willReturn(true);
+
+        assertThatThrownBy(() -> categoryService.create("노트북", 1L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(CategoryErrorCode.CATEGORY_NAME_DUPLICATED);
@@ -112,7 +174,7 @@ class CategoryServiceTest {
     void 수정하면_이름이_바뀐다() {
         Category category = category(1L, "전자기기");
         given(categoryRepository.findById(1L)).willReturn(Optional.of(category));
-        given(categoryRepository.existsByNameAndIdNot("가전", 1L)).willReturn(false);
+        given(categoryRepository.existsByParentIsNullAndNameAndIdNot("가전", 1L)).willReturn(false);
 
         CategoryResponse result = categoryService.update(1L, "가전");
 
@@ -123,13 +185,24 @@ class CategoryServiceTest {
     void 다른_카테고리가_쓰는_이름이면_CATEGORY_NAME_DUPLICATED를_던지고_이름은_그대로다() {
         Category category = category(1L, "전자기기");
         given(categoryRepository.findById(1L)).willReturn(Optional.of(category));
-        given(categoryRepository.existsByNameAndIdNot("도서", 1L)).willReturn(true);
+        given(categoryRepository.existsByParentIsNullAndNameAndIdNot("도서", 1L)).willReturn(true);
 
         assertThatThrownBy(() -> categoryService.update(1L, "도서"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(CategoryErrorCode.CATEGORY_NAME_DUPLICATED);
         assertThat(category.getName()).isEqualTo("전자기기");
+    }
+
+    @Test
+    void 소분류_이름_중복은_같은_부모_안에서만_검사한다() {
+        Category laptop = child(3L, category(1L, "전자기기"), "노트북");
+        given(categoryRepository.findById(3L)).willReturn(Optional.of(laptop));
+        given(categoryRepository.existsByParentIdAndNameAndIdNot(1L, "태블릿", 3L)).willReturn(false);
+
+        CategoryResponse result = categoryService.update(3L, "태블릿");
+
+        assertThat(result).isEqualTo(new CategoryResponse(3L, "태블릿"));
     }
     @Test
     void 없는_카테고리를_수정하면_CATEGORY_NOT_FOUND를_던진다() {
