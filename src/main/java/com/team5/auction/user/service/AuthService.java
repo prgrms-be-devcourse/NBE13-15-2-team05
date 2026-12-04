@@ -5,19 +5,20 @@ import com.team5.auction.common.security.JwtTokenProvider;
 import com.team5.auction.common.security.LoginUser;
 import com.team5.auction.common.security.RefreshTokenStore;
 import com.team5.auction.user.domain.User;
-import com.team5.auction.user.dto.LoginRequest;
-import com.team5.auction.user.dto.SignupRequest;
-import com.team5.auction.user.dto.SignupResponse;
-import com.team5.auction.user.dto.TokenResponse;
+import com.team5.auction.user.dto.*;
+import com.team5.auction.user.event.UserWithdrawnEvent;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.LocalDateTime;
 
 @Service
 @RequiredArgsConstructor
@@ -27,6 +28,9 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
     private final RefreshTokenStore refreshTokenStore;
+    private final WithdrawalChecker withdrawalChecker;
+    private final Clock clock;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public SignupResponse signup(SignupRequest request){
@@ -112,6 +116,37 @@ public class AuthService {
             return true;
         }
         return user.getId().equals(userId);
+    }
+
+    @Transactional
+    public void withdraw(Long userId, WithdrawRequest request, String refreshToken){
+        // 회원을 잠금. 탈퇴 사이에 같은 회원의 입찰이 끼어 포인트가 묶이는 것을 막는다
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(()-> new BusinessException(UserErrorCode.USER_NOT_FOUND));
+
+        // 액세스 토큰이 남아있는 탈퇴 회원이 또 탈퇴했을 경우
+        if(user.isWithdrawn()){
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+        }
+
+        // 비밀번호 확인
+        if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new BusinessException(UserErrorCode.PASSWORD_MISMATCH);
+        }
+        if(!passwordEncoder.matches(request.password(), user.getPassword())){
+            throw new BusinessException(UserErrorCode.PASSWORD_MISMATCH);
+        }
+
+        withdrawalChecker.validateWithdrawable(user);
+
+        // 상태 변경 + 익명화
+        user.withdraw(LocalDateTime.now(clock));
+
+        // 요청 쿠키의 리프레시 토큰 삭제
+        refreshTokenStore.delete(refreshToken);
+
+        // 인벤트 발행
+        eventPublisher.publishEvent(new UserWithdrawnEvent(user.getId()));
     }
 
     // 레디스에서 리프레시 토큰을 지움

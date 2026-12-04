@@ -1,15 +1,12 @@
 package com.team5.auction.user.Controller;
 
 import com.team5.auction.common.exception.BusinessException;
-import com.team5.auction.common.security.CookieAuthWriter;
-import com.team5.auction.common.security.JwtTokenProvider;
-import com.team5.auction.common.security.LoginUser;
-import com.team5.auction.common.security.SecurityConfig;
-import com.team5.auction.common.security.SecurityErrorHandler;
+import com.team5.auction.common.security.*;
 import com.team5.auction.user.controller.AuthController;
+import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.dto.SignupResponse;
 import com.team5.auction.user.dto.TokenResponse;
-import com.team5.auction.user.domain.Role;
+import com.team5.auction.user.dto.WithdrawRequest;
 import com.team5.auction.user.exception.UserErrorCode;
 import com.team5.auction.user.service.AuthService;
 import jakarta.servlet.http.Cookie;
@@ -25,10 +22,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -43,6 +37,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerTest {
 
     private static final long REFRESH_SECONDS = 1_209_600;
+
+    private static final String WITHDRAW_BODY = """
+            { "password": "password123" }
+            """;
+
+    /** 필터가 이 토큰을 7번 회원으로 인식하도록 설정합니다. */
+    private void givenLoggedIn() {
+        given(jwtTokenProvider.parse("access-token")).willReturn(new LoginUser(7L, Role.USER));
+    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -293,5 +296,132 @@ class AuthControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.error.fieldErrors[0].field").value("nickname"));
+    }
+
+    @Test
+    void 토큰_없이_탈퇴하면_401_서비스를_호출하지_않는다() throws Exception {
+        // /api/auth/** permitAll보다 위에 authenticated 규칙이 있어야 통과하는 테스트입니다.
+        // 규칙이 빠지면 loginUser가 null이 되어 500이 납니다.
+        mockMvc.perform(post("/api/auth/withdraw")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(WITHDRAW_BODY))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+
+        then(authService).should(never()).withdraw(any(), any(), any());
+    }
+
+    @Test
+    void 탈퇴하면_204이고_refresh_쿠키를_지운다() throws Exception {
+        givenLoggedIn();
+
+        mockMvc.perform(post("/api/auth/withdraw")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
+                        .cookie(new Cookie(CookieAuthWriter.REFRESH, "refresh-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(WITHDRAW_BODY))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, allOf(
+                        containsString("refreshToken="),
+                        containsString("Max-Age=0"),
+                        containsString("Path=/api/auth"))));
+    }
+
+    @Test
+    void 토큰의_userId와_비밀번호와_쿠키의_refresh_토큰이_서비스에_전달된다() throws Exception {
+        givenLoggedIn();
+
+        mockMvc.perform(post("/api/auth/withdraw")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
+                        .cookie(new Cookie(CookieAuthWriter.REFRESH, "refresh-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(WITHDRAW_BODY))
+                .andExpect(status().isNoContent());
+
+        // 탈퇴 대상은 요청 본문이 아니라 토큰에서 정해져야 합니다.
+        then(authService).should().withdraw(
+                eq(7L),
+                argThat((WithdrawRequest request) -> request.password().equals("password123")),
+                eq("refresh-token"));
+    }
+
+    @Test
+    void refresh_쿠키가_없으면_null로_서비스를_호출하고_204() throws Exception {
+        givenLoggedIn();
+
+        mockMvc.perform(post("/api/auth/withdraw")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(WITHDRAW_BODY))
+                .andExpect(status().isNoContent());
+
+        then(authService).should().withdraw(eq(7L), any(WithdrawRequest.class), isNull());
+    }
+
+    @Test
+    void 비밀번호가_비어_있으면_400_서비스를_호출하지_않는다() throws Exception {
+        givenLoggedIn();
+
+        mockMvc.perform(post("/api/auth/withdraw")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "password": "" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.error.fieldErrors[0].field").value("password"));
+
+        then(authService).should(never()).withdraw(any(), any(), any());
+    }
+
+    @Test
+    void 비밀번호가_틀리면_400_PASSWORD_MISMATCH_쿠키를_지우지_않는다() throws Exception {
+        // 탈퇴에 실패했는데 refresh 쿠키만 지워지면, 액세스 토큰 만료와 함께 로그아웃돼 버립니다.
+        // 컨트롤러에서 서비스 호출 → clearRefresh 순서인지 확인하는 테스트입니다.
+        givenLoggedIn();
+        willThrow(new BusinessException(UserErrorCode.PASSWORD_MISMATCH))
+                .given(authService).withdraw(eq(7L), any(), any());
+
+        mockMvc.perform(post("/api/auth/withdraw")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
+                        .cookie(new Cookie(CookieAuthWriter.REFRESH, "refresh-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(WITHDRAW_BODY))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("PASSWORD_MISMATCH"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void 탈퇴할_수_없는_상태면_409_쿠키를_지우지_않는다() throws Exception {
+        givenLoggedIn();
+        willThrow(new BusinessException(UserErrorCode.WITHDRAW_ACTIVE_AUCTION))
+                .given(authService).withdraw(eq(7L), any(), any());
+
+        mockMvc.perform(post("/api/auth/withdraw")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
+                        .cookie(new Cookie(CookieAuthWriter.REFRESH, "refresh-token"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(WITHDRAW_BODY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("WITHDRAW_ACTIVE_AUCTION"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void 이미_탈퇴한_회원의_남은_토큰으로_요청하면_401_USER_WITHDRAWN() throws Exception {
+        // 액세스 토큰은 탈퇴 후에도 만료 전까지 서명상 유효합니다. 막는 건 서비스의 몫입니다. (R-78)
+        givenLoggedIn();
+        willThrow(new BusinessException(UserErrorCode.USER_WITHDRAWN))
+                .given(authService).withdraw(eq(7L), any(), any());
+
+        mockMvc.perform(post("/api/auth/withdraw")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer access-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(WITHDRAW_BODY))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("USER_WITHDRAWN"));
     }
 }

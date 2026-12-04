@@ -36,6 +36,7 @@ public class SecurityConfig {
 				// SSE 연결이 끝날 때 오는 ASYNC 디스패치. 처음 요청에서 이미 권한을 검사했고, 토큰 필터는 다시 돌지 않아 막으면 401이 난다
 				.dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
 				.requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
+					.requestMatchers(HttpMethod.POST, "/api/auth/withdraw").authenticated()
 				.requestMatchers("/api/auth/**").permitAll()
 				.requestMatchers("/api/admin/**").hasRole("ADMIN")
 				.requestMatchers(HttpMethod.GET, "/api/categories", "/api/auctions", "/api/auctions/*",
