@@ -14,6 +14,8 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -121,7 +123,95 @@ class TradeRepositoryTest {
 		}
 	}
 
+	@Nested
+	class 통계_쿼리 {
+
+		@Test
+		void from_이상_to_미만인_거래만_집계한다() {
+			LocalDateTime from = NOW.minusDays(1);
+			saveAt("tradedAt", from, 10_000L);          // 시작 정각: 포함
+			saveAt("tradedAt", NOW.minusMinutes(1), 20_000L);
+			saveAt("tradedAt", NOW, 40_000L);           // 끝 정각: 제외
+			saveAt("tradedAt", from.minusMinutes(1), 80_000L); // 기간 전: 제외
+
+			assertThat(tradeRepository.countTradedBetween(from, NOW)).isEqualTo(2);
+			assertThat(tradeRepository.sumPriceTradedBetween(from, NOW)).isEqualTo(30_000L);
+		}
+
+		@Test
+		void 수수료는_확정_시각_취소는_취소_시각_기준으로_집계한다() {
+			LocalDateTime from = NOW.minusDays(1);
+			saveAt("confirmedAt", NOW.minusMinutes(1), 10_000L); // 수수료 500
+			saveAt("confirmedAt", NOW, 10_000L);                 // 끝 정각: 제외
+			saveAt("canceledAt", from, 10_000L);
+			saveAt("canceledAt", NOW, 10_000L);                  // 끝 정각: 제외
+
+			assertThat(tradeRepository.sumFeeConfirmedBetween(from, NOW)).isEqualTo(500L);
+			assertThat(tradeRepository.countCanceledBetween(from, NOW)).isEqualTo(1);
+		}
+
+		@Test
+		void 기간에_거래가_없으면_합계는_0() {
+			assertThat(tradeRepository.sumPriceTradedBetween(NOW.minusDays(1), NOW)).isZero();
+			assertThat(tradeRepository.sumFeeConfirmedBetween(NOW.minusDays(1), NOW)).isZero();
+		}
+	}
+
+	@Nested
+	class existsBySeller_IdAndStatusIn {
+
+		private final List<TradeStatus> ongoing = List.of(TradeStatus.PAID, TradeStatus.SHIPPED);
+
+		@Test
+		void 판매자로_진행_중인_거래가_있으면_true() {
+			saveShipped(NOW.minusDays(5), NOW.plusDays(7), false);
+
+			assertThat(tradeRepository.existsBySeller_IdAndStatusIn(seller.getId(), ongoing)).isTrue();
+			assertThat(tradeRepository.existsBySeller_IdAndStatusIn(buyer.getId(), ongoing)).isFalse();
+		}
+
+		@Test
+		void 확정된_거래만_있으면_false() {
+			saveConfirmed(NOW.minusDays(1));
+
+			assertThat(tradeRepository.existsBySeller_IdAndStatusIn(seller.getId(), ongoing)).isFalse();
+		}
+	}
+
+	@Nested
+	class findByStatus {
+
+		@Test
+		void 해당_상태의_거래만_페이지로_조회한다() {
+			Long paid = savePaid(NOW.plusDays(1));
+			saveConfirmed(NOW.minusDays(1));
+
+			Page<Trade> result = tradeRepository.findByStatus(TradeStatus.PAID, PageRequest.of(0, 20));
+
+			assertThat(result.getContent()).extracting(Trade::getId).containsExactly(paid);
+			assertThat(result.getTotalElements()).isEqualTo(1);
+		}
+
+		@Test
+		void findAllBy는_모든_상태를_조회한다() {
+			savePaid(NOW.plusDays(1));
+			saveConfirmed(NOW.minusDays(1));
+
+			assertThat(tradeRepository.findAllBy(PageRequest.of(0, 20)).getTotalElements()).isEqualTo(2);
+		}
+	}
+
 	// ---- 데이터 준비 ----
+
+	/** field(tradedAt·confirmedAt·canceledAt) 시각과 가격을 지정한 거래. 수수료는 5%. */
+	private Long saveAt(String field, LocalDateTime at, long price) {
+		Trade trade = newTrade();
+		ReflectionTestUtils.setField(trade, "tradedAt", NOW.minusDays(10));
+		ReflectionTestUtils.setField(trade, field, at);
+		ReflectionTestUtils.setField(trade, "price", price);
+		ReflectionTestUtils.setField(trade, "feeAmount", price / 20);
+		return persist(trade);
+	}
 
 	private Long savePaid(LocalDateTime shipDeadlineAt) {
 		Trade trade = newTrade();

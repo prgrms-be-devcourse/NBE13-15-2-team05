@@ -6,6 +6,7 @@ import static org.mockito.BDDMockito.*;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
@@ -39,8 +40,10 @@ import com.team5.auction.trade.domain.Trade;
 import com.team5.auction.trade.domain.TradeRole;
 import com.team5.auction.trade.domain.TradeStatus;
 import com.team5.auction.trade.domain.TradeType;
+import com.team5.auction.trade.dto.AdminTradeResponse;
 import com.team5.auction.trade.dto.TradeDetailResponse;
 import com.team5.auction.trade.dto.TradeResponse;
+import com.team5.auction.trade.dto.TradeStats;
 import com.team5.auction.trade.event.TradeCanceledEvent;
 import com.team5.auction.trade.event.TradeConfirmSoonEvent;
 import com.team5.auction.trade.event.TradeCreatedEvent;
@@ -259,7 +262,7 @@ class TradeServiceTest {
 		void 판매자가_조회하면_구매자_연락처와_수수료_정산금을_준다() {
 			// given
 			participantTrade();
-			given(buyer.getNickname()).willReturn("구매자");
+			given(buyer.displayName()).willReturn("구매자");
 			given(buyer.getPhone()).willReturn("010-1111-1111");
 
 			// when
@@ -278,7 +281,7 @@ class TradeServiceTest {
 		void 구매자가_조회하면_판매자_연락처를_주고_수수료_정산금은_숨긴다() {
 			// given
 			participantTrade();
-			given(seller.getNickname()).willReturn("판매자");
+			given(seller.displayName()).willReturn("판매자");
 			given(seller.getPhone()).willReturn("010-2222-2222");
 
 			// when
@@ -676,6 +679,83 @@ class TradeServiceTest {
 			tradeService.notifyConfirmSoon(100L);
 
 			then(eventPublisher).should(times(1)).publishEvent(any(TradeConfirmSoonEvent.class));
+		}
+	}
+
+	@Nested
+	class getAdminTrade {
+
+		@Test
+		void 상태로_조회한_거래를_운영자_응답으로_바꾼다() {
+			// given
+			given(auction.getSeller()).willReturn(seller);
+			given(auction.getId()).willReturn(10L);
+			given(auction.getTitle()).willReturn("테스트 경매");
+			given(buyer.displayName()).willReturn("구매자");
+			given(seller.displayName()).willReturn("판매자");
+			Address address = new Address("홍길동", "010-1234-5678", "12345", "서울시", "101호");
+			Fee fee = new Fee(new BigDecimal("0.05"), 2_500L, 47_500L);
+			Trade trade = Trade.create(auction, buyer, TradeType.BID_WIN, 50_000L, fee, address, NOW, SHIP_DEADLINE_DAYS);
+			ReflectionTestUtils.setField(trade, "id", 100L);
+			given(tradeRepository.findByStatus(TradeStatus.PAID, pageable))
+				.willReturn(new PageImpl<>(List.of(trade), pageable, 1));
+
+			// when
+			Page<AdminTradeResponse> result = tradeService.getAdminTrade(TradeStatus.PAID, pageable);
+
+			// then
+			assertThat(result.getContent()).containsExactly(new AdminTradeResponse(
+				100L, 10L, "테스트 경매", "구매자", "판매자", 50_000L, TradeStatus.PAID, NOW));
+		}
+
+		@Test
+		void 상태가_없으면_전체_상태를_조회한다() {
+			given(tradeRepository.findAllBy(pageable)).willReturn(Page.empty(pageable));
+
+			tradeService.getAdminTrade(null, pageable);
+
+			then(tradeRepository).should().findAllBy(pageable);
+			then(tradeRepository).should(never()).findByStatus(any(), any());
+		}
+	}
+
+	@Nested
+	class getStats {
+
+		@Test
+		void 기간별_집계를_모아_반환한다() {
+			// 12/1 ~ 12/2 조회는 12/1 00:00 ~ 12/3 00:00으로 집계한다 (끝 날짜 포함)
+			LocalDate from = LocalDate.of(2026, 12, 1);
+			LocalDate to = LocalDate.of(2026, 12, 2);
+			LocalDateTime start = LocalDateTime.of(2026, 12, 1, 0, 0);
+			LocalDateTime end = LocalDateTime.of(2026, 12, 3, 0, 0);
+			given(tradeRepository.countTradedBetween(start, end)).willReturn(3L);
+			given(tradeRepository.sumPriceTradedBetween(start, end)).willReturn(150_000L);
+			given(tradeRepository.sumFeeConfirmedBetween(start, end)).willReturn(5_000L);
+			given(tradeRepository.countCanceledBetween(start, end)).willReturn(1L);
+
+			TradeStats stats = tradeService.getStats(from, to);
+
+			assertThat(stats).isEqualTo(new TradeStats(3L, 150_000L, 5_000L, 1L));
+		}
+	}
+
+	@Nested
+	class hasOngoingTradeAsSeller {
+
+		@Test
+		void PAID_SHIPPED_상태로_판매자_거래를_확인한다() {
+			given(tradeRepository.existsBySeller_IdAndStatusIn(2L, List.of(TradeStatus.PAID, TradeStatus.SHIPPED)))
+				.willReturn(true);
+
+			assertThat(tradeService.hasOngoingTradeAsSeller(2L)).isTrue();
+		}
+
+		@Test
+		void 진행_중인_거래가_없으면_false() {
+			given(tradeRepository.existsBySeller_IdAndStatusIn(eq(2L), anyCollection())).willReturn(false);
+
+			assertThat(tradeService.hasOngoingTradeAsSeller(2L)).isFalse();
 		}
 	}
 }
