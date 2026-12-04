@@ -47,6 +47,7 @@ public class BidService {
 	private final BidUnitPolicy bidUnitPolicy;
 	private final PointService pointService;
 	private final TradeService tradeService;
+	private final AutoBidProcessor autoBidProcessor;
 	private final Clock clock;
 	private final ApplicationEventPublisher eventPublisher;
 
@@ -106,13 +107,22 @@ public class BidService {
 			tradeId = trade.getId();
 		}
 
+		// (심화) 걸려 있는 자동입찰이 같은 트랜잭션에서 대신 입찰한다 (R-104, R-105, 계약서 9.3).
+		//    즉시구매로 끝났으면 하지 않는다. 자동입찰 최대 금액은 즉시구매가 미만이라 즉시구매를 넘을 수 없다 (R-102)
+		AutoBidProcessor.Result auto = buyNow ? AutoBidProcessor.Result.NONE : autoBidProcessor.respond(auction, now);
+		extended |= auto.extended();
+
 		// 7. 커밋은 메서드가 끝날 때 @Transactional이 한다.
 		//    version 충돌은 4번 flush에서 나므로 여기서 잡지 않고 BidExceptionHandler가 409(BID_CONFLICT)로 바꾼다 (R-16)
 
-		// 8. 이전 최고 입찰자에게 OUTBID 알림 (즉시구매 포함).
+		// 8. 처리 전 최고 입찰자가 자리를 잃었으면 OUTBID 알림 1건 (즉시구매 포함, R-112).
+		//    자동입찰로 자리를 지켰으면 보내지 않고, 들어온 입찰이 바로 밀린 것은 응답 highest = false로 알린다.
+		//    대신 입찰할 잔액이 모자라 밀린 사람은 AUTO_BID_FAILED만 받는다 (R-108).
 		//    트랜잭션 안에서 발행하고, 알림 쪽이 커밋 후(AFTER_COMMIT)에 받으므로 롤백되면 알림도 가지 않는다
-		if (prevBidder != null)
-			eventPublisher.publishEvent(new OutbidEvent(auctionId, auction.getTitle(), prevBidder.getId(), price));
+		if (prevBidder != null && !auction.isHighestBidder(prevBidder.getId()) && !auto.failed(prevBidder.getId())) {
+			eventPublisher.publishEvent(
+				new OutbidEvent(auctionId, auction.getTitle(), prevBidder.getId(), auction.getCurrentPrice()));
+		}
 
 		// (심화) 경매를 보고 있는 화면에 실시간 현재가 전송. OUTBID와 같이 커밋 후에 보내므로 롤백된 입찰은 나가지 않는다
 		eventPublisher.publishEvent(new BidPlacedEvent(auctionId, auction.getCurrentPrice(), minimumNextBid(auction),
