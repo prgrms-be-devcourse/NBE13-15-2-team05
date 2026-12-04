@@ -75,7 +75,7 @@ public record TradeDetailResponse(
     /** 거래 상대방의 연락처 정보. (R-50) */
     public record Counterpart(String nickname, String phone) {
         public static Counterpart from (User user) {
-            return new Counterpart(user.getNickname(), user.getPhone());
+            return new Counterpart(user.displayName(), user.getPhone());
         }
     }
 

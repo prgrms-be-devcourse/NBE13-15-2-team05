@@ -43,7 +43,7 @@ public record AuctionResponse(
                 auction.getTitle(),
                 auction.getDescription(),
                 CategoryInfo.from(auction.getCategory()),
-                auction.getSeller().getNickname(),
+                auction.getSeller().displayName(),
                 auction.getImages().stream()      // @OrderBy("sortOrder ASC")로 이미 정렬됨
                         .map(AuctionImage::getUrl)
                         .toList(),

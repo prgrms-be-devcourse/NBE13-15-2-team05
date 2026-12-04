@@ -6,6 +6,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.point.domain.BalanceHistory;
+import com.team5.auction.point.domain.BalanceHistoryType;
 import com.team5.auction.point.dto.BalanceHistoryResponse;
 import com.team5.auction.point.dto.BalanceResponse;
 import com.team5.auction.point.repository.BalanceHistoryRepository;
@@ -31,9 +33,11 @@ public class PointQueryService {
         return BalanceResponse.from(user);
     }
 
-    /** 내 포인트 변동 내역 (C4) */
-    public Page<BalanceHistoryResponse> getBalanceHistories(Long userId, Pageable pageable) {
-        return balanceHistoryRepository.findByUserId(userId, pageable)
-                .map(BalanceHistoryResponse::from);
+    /** 내 포인트 변동 내역 (C4). type이 null이면 전체, 있으면 그 유형만 (R-134) */
+    public Page<BalanceHistoryResponse> getBalanceHistories(Long userId, BalanceHistoryType type, Pageable pageable) {
+        Page<BalanceHistory> histories = (type == null)
+                ? balanceHistoryRepository.findByUserId(userId, pageable)
+                : balanceHistoryRepository.findByUserIdAndType(userId, type, pageable);
+        return histories.map(BalanceHistoryResponse::from);
     }
 }

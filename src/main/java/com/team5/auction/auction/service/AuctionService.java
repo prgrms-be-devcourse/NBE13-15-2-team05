@@ -2,6 +2,7 @@ package com.team5.auction.auction.service;
 
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.auction.domain.AuctionStatus;
+import com.team5.auction.auction.dto.AdminAuctionListResponse;
 import com.team5.auction.auction.dto.AuctionCreateRequest;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.auction.dto.AuctionResponse;
@@ -46,6 +47,8 @@ public class AuctionService {
     private static final long PRICE_UNIT = 100L;
     private static final int MIN_IMAGE_COUNT = 1;
     private static final int MAX_IMAGE_COUNT = 10;
+    private static final int MIN_KEYWORD_LENGTH = 2;   // R-130
+    private static final int MAX_KEYWORD_LENGTH = 50;
 
     private final Clock clock;
 
@@ -78,6 +81,9 @@ public class AuctionService {
 
         User seller = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
+        if(seller.isWithdrawn()){       //탈퇴한 유저 검증
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+        }
         Category category = categoryRepository.findById(request.categoryId())
                 .orElseThrow(() -> new BusinessException(CategoryErrorCode.CATEGORY_NOT_FOUND));
 
@@ -107,8 +113,30 @@ public class AuctionService {
     }
 
     //경매 목록 조회
-    public Page<AuctionListResponse> getAuctions(Long categoryId, AuctionStatus status, Pageable pageable) {
-        return auctionRepository.findAuctionList(categoryId, status, pageable);
+    public Page<AuctionListResponse> getAuctions(Long categoryId, AuctionStatus status, String keyword, Pageable pageable) {
+        String normalized = normalizeKeyword(keyword);
+        validateKeywordLength(normalized);
+        return auctionRepository.findAuctionList(categoryId, status, normalized, pageable);
+    }
+
+    //관리자용 경매 목록 조회 (상태가 null이면 전체 상태, R-131)
+    public Page<AdminAuctionListResponse> getAdminAuctions(AuctionStatus status, String keyword, Pageable pageable) {
+        return auctionRepository.findAdminAuctionList(status, normalizeKeyword(keyword), pageable);
+    }
+
+    /** 검색어 앞뒤 공백을 지운다. 비어 있으면 null을 돌려줘 키워드 조건 없이 조회하게 한다 */
+    private String normalizeKeyword(String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return null;
+        }
+        return keyword.strip();
+    }
+
+    /** 검색어는 2~50자 (R-130). null(검색어 없음)은 통과 */
+    private void validateKeywordLength(String keyword) {
+        if (keyword != null && (keyword.length() < MIN_KEYWORD_LENGTH || keyword.length() > MAX_KEYWORD_LENGTH)) {
+            throw new BusinessException(AuctionErrorCode.SEARCH_KEYWORD_INVALID);
+        }
     }
 
     //유저 경매 목록 조회
@@ -143,6 +171,9 @@ public class AuctionService {
 
         if (!auction.isSeller(userId)) {
             throw new BusinessException(AuctionErrorCode.AUCTION_NOT_OWNER);
+        }
+        if(auction.getSeller().isWithdrawn()){       //탈퇴한 유저 검증
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
         }
         if (!auction.isEditable()) {
             throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);

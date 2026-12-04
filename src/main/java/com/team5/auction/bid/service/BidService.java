@@ -47,6 +47,7 @@ public class BidService {
 	private final BidUnitPolicy bidUnitPolicy;
 	private final PointService pointService;
 	private final TradeService tradeService;
+	private final AutoBidProcessor autoBidProcessor;
 	private final Clock clock;
 	private final ApplicationEventPublisher eventPublisher;
 
@@ -65,7 +66,7 @@ public class BidService {
 			throw new BusinessException(BidErrorCode.AUCTION_CLOSED);
 		}
 
-		// 2. 입찰 자격 (R-10, R-11, R-19)
+		// 2. 입찰 자격 (R-10, R-11, R-19, R-78)
 		User bidder = userRepository.findById(bidderId)
 			.orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
 		validateBidder(auction, bidder);
@@ -90,6 +91,12 @@ public class BidService {
 		pointService.lockForBid(auctionId, bidderId, price,
 			prevBidder == null ? null : prevBidder.getId(),
 			prevBidder == null ? 0 : prevAmount);
+		// 탈퇴 여부를 잠근 뒤의 최신 값으로 한 번 더 확인한다 (R-78, 계약서 9.1).
+		// lockForBid가 같은 영속성 컨텍스트의 bidder를 FOR UPDATE로 다시 읽으므로, 2번 검증 직후 탈퇴가 커밋됐으면 여기서 보인다.
+		// 던지면 4번 경매 반영과 홀딩이 함께 롤백된다. 입찰이 먼저 잠갔으면 탈퇴 쪽이 묶인 포인트를 보고 거절한다
+		if (bidder.isWithdrawn()) {
+			throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+		}
 		Bid bid = bidRepository.save(Bid.create(auction, bidder, price, now));
 
 		// 6. 즉시구매가 도달 시 낙찰·거래 생성 (R-40, R-42)
@@ -100,13 +107,22 @@ public class BidService {
 			tradeId = trade.getId();
 		}
 
+		// (심화) 걸려 있는 자동입찰이 같은 트랜잭션에서 대신 입찰한다 (R-104, R-105, 계약서 9.3).
+		//    즉시구매로 끝났으면 하지 않는다. 자동입찰 최대 금액은 즉시구매가 미만이라 즉시구매를 넘을 수 없다 (R-102)
+		AutoBidProcessor.Result auto = buyNow ? AutoBidProcessor.Result.NONE : autoBidProcessor.respond(auction, now);
+		extended |= auto.extended();
+
 		// 7. 커밋은 메서드가 끝날 때 @Transactional이 한다.
 		//    version 충돌은 4번 flush에서 나므로 여기서 잡지 않고 BidExceptionHandler가 409(BID_CONFLICT)로 바꾼다 (R-16)
 
-		// 8. 이전 최고 입찰자에게 OUTBID 알림 (즉시구매 포함).
+		// 8. 처리 전 최고 입찰자가 자리를 잃었으면 OUTBID 알림 1건 (즉시구매 포함, R-112).
+		//    자동입찰로 자리를 지켰으면 보내지 않고, 들어온 입찰이 바로 밀린 것은 응답 highest = false로 알린다.
+		//    대신 입찰할 잔액이 모자라 밀린 사람은 AUTO_BID_FAILED만 받는다 (R-108).
 		//    트랜잭션 안에서 발행하고, 알림 쪽이 커밋 후(AFTER_COMMIT)에 받으므로 롤백되면 알림도 가지 않는다
-		if (prevBidder != null)
-			eventPublisher.publishEvent(new OutbidEvent(auctionId, auction.getTitle(), prevBidder.getId(), price));
+		if (prevBidder != null && !auction.isHighestBidder(prevBidder.getId()) && !auto.failed(prevBidder.getId())) {
+			eventPublisher.publishEvent(
+				new OutbidEvent(auctionId, auction.getTitle(), prevBidder.getId(), auction.getCurrentPrice()));
+		}
 
 		// (심화) 경매를 보고 있는 화면에 실시간 현재가 전송. OUTBID와 같이 커밋 후에 보내므로 롤백된 입찰은 나가지 않는다
 		eventPublisher.publishEvent(new BidPlacedEvent(auctionId, auction.getCurrentPrice(), minimumNextBid(auction),
@@ -163,6 +179,10 @@ public class BidService {
 	}
 
 	private void validateBidder(Auction auction, User bidder) {
+		// 탈퇴 후 남은 액세스 토큰으로 온 요청을 막는다 (R-78). 즉시구매도 이 경로를 지난다
+		if (bidder.isWithdrawn()) {
+			throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+		}
 		if (auction.isSeller(bidder.getId())) {
 			throw new BusinessException(BidErrorCode.SELF_BID_NOT_ALLOWED);
 		}

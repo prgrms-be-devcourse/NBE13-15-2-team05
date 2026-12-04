@@ -14,6 +14,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.team5.auction.auction.event.AuctionCanceledEvent;
 import com.team5.auction.auction.event.AuctionFailedEvent;
+import com.team5.auction.bid.event.AutoBidFailedEvent;
 import com.team5.auction.bid.event.OutbidEvent;
 import com.team5.auction.common.entity.RefType;
 import com.team5.auction.notification.domain.NotificationType;
@@ -25,7 +26,7 @@ import com.team5.auction.trade.event.TradeConfirmSoonEvent;
 import com.team5.auction.trade.event.TradeCreatedEvent;
 import com.team5.auction.trade.event.TradeShippedEvent;
 
-/** 이벤트 7종 → 받는 사람, 알림 타입, 문구 (계약서 6.1 표) */
+/** 이벤트 8종 → 받는 사람, 알림 타입, 문구 (계약서 6.1 표) */
 @ExtendWith(MockitoExtension.class)
 class NotificationEventListenerTest {
 
@@ -42,6 +43,15 @@ class NotificationEventListenerTest {
 
 		then(notificationService).should().send(eq(1L), eq(NotificationType.OUTBID),
 			eq("'맥북 프로' 경매에 더 높은 입찰(15,000원)이 들어왔습니다. 묶여 있던 포인트는 풀렸습니다."),
+			eq(RefType.AUCTION), eq(10L));
+	}
+
+	@Test
+	void 자동입찰이_잔액_부족으로_멈추면_건_사람에게_AUTO_BID_FAILED() {
+		listener.handle(new AutoBidFailedEvent(10L, TITLE, 1L, 30_000));
+
+		then(notificationService).should().send(eq(1L), eq(NotificationType.AUTO_BID_FAILED),
+			eq("'맥북 프로' 경매의 자동입찰(최대 30,000원)이 포인트가 부족해 중지되었습니다. 지금은 최고 입찰자가 아닙니다."),
 			eq(RefType.AUCTION), eq(10L));
 	}
 

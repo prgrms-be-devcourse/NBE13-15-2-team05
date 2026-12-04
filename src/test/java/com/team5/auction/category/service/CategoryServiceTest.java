@@ -2,6 +2,7 @@ package com.team5.auction.category.service;
 
 import com.team5.auction.category.domain.Category;
 import com.team5.auction.category.dto.CategoryResponse;
+import com.team5.auction.category.dto.CategoryTreeResponse;
 import com.team5.auction.category.exception.CategoryErrorCode;
 import com.team5.auction.category.repository.CategoryRepository;
 import com.team5.auction.common.exception.BusinessException;
@@ -35,18 +36,22 @@ class CategoryServiceTest {
     CategoryService categoryService;
 
     @Test
-    void 목록은_id순으로_id와_이름을_돌려준다() {
-        // given: 저장소가 id순으로 카테고리 2개를 돌려준다고 정해 둔다
-        given(categoryRepository.findAll(Sort.by("id")))
-                .willReturn(List.of(category(1L, "전자기기"), category(2L, "도서")));
+    void 목록은_대분류마다_소분류를_children에_담아_id순으로_돌려준다() {
+        // given: 대분류 2개(전자기기, 도서)와 전자기기 아래 소분류 2개
+        Category electronics = category(1L, "전자기기");
+        Category books = category(2L, "도서");
+        given(categoryRepository.findAll(Sort.by("id"))).willReturn(List.of(
+                electronics, books, child(3L, electronics, "노트북"), child(4L, electronics, "휴대폰")));
 
         // when
-        List<CategoryResponse> result = categoryService.getAll();
+        List<CategoryTreeResponse> result = categoryService.getAll();
 
         // then
         assertThat(result).containsExactly(
-                new CategoryResponse(1L, "전자기기"),
-                new CategoryResponse(2L, "도서"));
+                new CategoryTreeResponse(1L, "전자기기", List.of(
+                        new CategoryResponse(3L, "노트북"),
+                        new CategoryResponse(4L, "휴대폰"))),
+                new CategoryTreeResponse(2L, "도서", List.of()));
     }
 
     @Test
@@ -72,6 +77,13 @@ class CategoryServiceTest {
     /** 테스트용 카테고리. id는 원래 DB가 채우는 값이라 직접 넣어 준다. */
     private Category category(Long id, String name) {
         Category category = Category.create(name);
+        ReflectionTestUtils.setField(category, "id", id);
+        return category;
+    }
+
+    /** 테스트용 소분류 */
+    private Category child(Long id, Category parent, String name) {
+        Category category = Category.createChild(parent, name);
         ReflectionTestUtils.setField(category, "id", id);
         return category;
     }
@@ -162,5 +174,56 @@ class CategoryServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(CategoryErrorCode.CATEGORY_IN_USE);
         then(categoryRepository).should(never()).delete(any());
+    }
+
+    @Test
+    void 하위_카테고리가_있으면_CATEGORY_HAS_CHILDREN을_던지고_지우지_않는다() {
+        Category category = category(1L, "전자기기");
+        given(categoryRepository.findById(1L)).willReturn(Optional.of(category));
+        given(categoryRepository.countAuctionsByCategoryId(1L)).willReturn(0L);
+        given(categoryRepository.existsByParentId(1L)).willReturn(true);
+
+        assertThatThrownBy(() -> categoryService.delete(1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(CategoryErrorCode.CATEGORY_HAS_CHILDREN);
+        then(categoryRepository).should(never()).delete(any());
+    }
+
+    @Test
+    void 하위가_없는_카테고리면_그대로_돌려준다() {
+        Category category = category(2L, "노트북");
+        given(categoryRepository.findById(2L)).willReturn(Optional.of(category));
+        given(categoryRepository.existsByParentId(2L)).willReturn(false);
+
+        Category result = categoryService.getLeafOrThrow(2L);
+
+        assertThat(result).isSameAs(category);
+    }
+    @Test
+    void 하위가_있는_카테고리면_CATEGORY_NOT_LEAF를_던진다() {
+        given(categoryRepository.findById(1L)).willReturn(Optional.of(category(1L, "전자기기")));
+        given(categoryRepository.existsByParentId(1L)).willReturn(true);
+
+        assertThatThrownBy(() -> categoryService.getLeafOrThrow(1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(CategoryErrorCode.CATEGORY_NOT_LEAF);
+    }
+    @Test
+    void 대분류면_자신과_소분류_id를_돌려준다() {
+        given(categoryRepository.findIdsByParentId(1L)).willReturn(List.of(2L, 3L));
+
+        List<Long> result = categoryService.getSelfAndChildIds(1L);
+
+        assertThat(result).containsExactly(1L, 2L, 3L);
+    }
+    @Test
+    void 소분류면_자신만_돌려준다() {
+        given(categoryRepository.findIdsByParentId(2L)).willReturn(List.of());
+
+        List<Long> result = categoryService.getSelfAndChildIds(2L);
+
+        assertThat(result).containsExactly(2L);
     }
 }

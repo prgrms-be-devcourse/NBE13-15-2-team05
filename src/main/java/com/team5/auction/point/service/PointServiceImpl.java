@@ -20,6 +20,7 @@ import com.team5.auction.point.domain.BalanceHistoryType;
 import com.team5.auction.point.exception.PointErrorCode;
 import com.team5.auction.point.repository.BalanceHistoryRepository;
 import com.team5.auction.user.domain.User;
+import com.team5.auction.user.exception.UserErrorCode;
 
 import lombok.RequiredArgsConstructor;
 
@@ -40,6 +41,11 @@ public class PointServiceImpl implements PointService {
 			throw new BusinessException(PointErrorCode.CHARGE_AMOUNT_INVALID);
 		}
 		User user = lockUser(userId);
+
+		// 탈퇴 회원은 충전할 수 없다. 남은 액세스 토큰으로 온 요청을 막는다 (R-78)
+		if (user.isWithdrawn()) {
+			throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+		}
 		user.charge(amount);
 		saveHistory(user, BalanceHistoryType.CHARGE, amount, null,null );
 	}
@@ -60,6 +66,20 @@ public class PointServiceImpl implements PointService {
 			prevBidder.unlock(prevAmount);
 			saveHistory(prevBidder, BalanceHistoryType.BID_UNLOCK, prevAmount, RefType.AUCTION, auctionId);
 		}
+	}
+
+	@Override
+	@Transactional(propagation = Propagation.MANDATORY)
+	public boolean tryLockForBid(Long auctionId, Long bidderId, long amount, @Nullable Long prevBidderId, long prevAmount) {
+		/* lockForBid 와 같은 순서로 먼저 잠그고 잠근 뒤의 최신 잔액으로 판단 (계약서 9.3)
+		모자라면 아무것도 바꾸지 않고 false 상대 입찰은 그대로 성공 (R-108)*/
+		Map<Long, User> users = prevBidderId == null ? lockUsers(bidderId) : lockUsers(bidderId, prevBidderId);
+
+		if (users.get(bidderId).getAvailableBalance() < amount) {
+			return false;
+		}
+		lockForBid(auctionId, bidderId, amount, prevBidderId, prevAmount);
+		return true;
 	}
 
 	@Override

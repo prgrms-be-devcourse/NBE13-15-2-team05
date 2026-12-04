@@ -31,6 +31,11 @@ public class UserService {
         User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(()-> new BusinessException(UserErrorCode.USER_NOT_FOUND));
 
+        // 탈퇴 회원(액세스 토큰이 남아있는 경우)은 회원 정보 수정 거절.
+        if(user.isWithdrawn()){
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+        }
+
         // 닉네임 중복 검사, null이 아니며 해당 유저의 현재 닉네임와 같지 않을 때만 다른 닉네임과 중복 검사 실시
         if(request.nickname() != null && !request.nickname().equals(user.getNickname())){
             if(userRepository.findByNickname(request.nickname()).isPresent()){

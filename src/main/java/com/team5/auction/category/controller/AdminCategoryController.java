@@ -41,7 +41,7 @@ public class AdminCategoryController {
         return ApiResponse.ok(categoryService.update(id, request.name()));
     }
 
-    @Operation(summary = "카테고리 삭제", description = "경매가 하나라도 달린 카테고리는 삭제할 수 없습니다. (R-64)")
+    @Operation(summary = "카테고리 삭제", description = "경매나 하위 카테고리가 달린 카테고리는 삭제할 수 없습니다. (R-64)")
     @DeleteMapping("/{id}")
     public ApiResponse<Void> deleteCategory(@PathVariable Long id) {
         categoryService.delete(id);

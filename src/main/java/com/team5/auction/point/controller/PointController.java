@@ -8,11 +8,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.team5.auction.common.response.ApiResponse;
 import com.team5.auction.common.response.PageResponse;
 import com.team5.auction.common.security.LoginUser;
+import com.team5.auction.point.domain.BalanceHistoryType;
 import com.team5.auction.point.dto.BalanceHistoryResponse;
 import com.team5.auction.point.dto.BalanceResponse;
 import com.team5.auction.point.dto.ChargeRequest;
@@ -41,11 +43,12 @@ public class PointController {
         return ApiResponse.ok(pointQueryService.getBalance(loginUser.id()));
     }
 
-    @Operation(summary = "포인트 변동 내역", description = "최신순, 기본 20건씩 (R-22)")
+    @Operation(summary = "포인트 변동 내역", description = "최신순, 기본 20건씩 (R-22). type을 주면 그 유형만 (R-134). 없는 유형이면 400 INVALID_INPUT")
     @GetMapping("/balance-histories")
     public ApiResponse<PageResponse<BalanceHistoryResponse>> getBalanceHistories(
             @AuthenticationPrincipal LoginUser loginUser,
+            @RequestParam(required = false) BalanceHistoryType type,
             @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return ApiResponse.ok(PageResponse.from(pointQueryService.getBalanceHistories(loginUser.id(), pageable)));
+        return ApiResponse.ok(PageResponse.from(pointQueryService.getBalanceHistories(loginUser.id(), type, pageable)));
     }
 }

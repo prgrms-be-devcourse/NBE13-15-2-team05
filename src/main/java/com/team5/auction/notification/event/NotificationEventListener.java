@@ -8,6 +8,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 import com.team5.auction.auction.event.AuctionCanceledEvent;
 import com.team5.auction.auction.event.AuctionFailedEvent;
+import com.team5.auction.bid.event.AutoBidFailedEvent;
 import com.team5.auction.bid.event.OutbidEvent;
 import com.team5.auction.common.entity.RefType;
 import com.team5.auction.notification.domain.NotificationType;
@@ -23,7 +24,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 도메인 이벤트 7종을 받아 알림을 저장한다 (계약서 6장). 알림 문구는 여기서 만든다.
+ * 도메인 이벤트 8종을 받아 알림을 저장한다 (계약서 6장). 알림 문구는 여기서 만든다.
  *
  * <p>입찰·거래가 커밋된 뒤에만 받으므로 롤백된 입찰·거래에는 알림이 가지 않는다.
  * 저장은 NotificationService가 받는 사람마다 새 트랜잭션으로 한다.
@@ -43,6 +44,18 @@ public class NotificationEventListener {
 		send(e.userId(), NotificationType.OUTBID, RefType.AUCTION, e.auctionId(),
 			"'%s' 경매에 더 높은 입찰(%,d원)이 들어왔습니다. 묶여 있던 포인트는 풀렸습니다."
 				.formatted(e.auctionTitle(), e.newPrice()));
+	}
+
+	/**
+	 * 잔액이 모자라 자동입찰이 멈춤 (R-108). 이 사람에게 OUTBID는 따로 가지 않으므로 최고 입찰자가 아니라는 것도 함께 알린다.
+	 * 최고 입찰자였다가 밀린 사람과, 최고 입찰자가 아니었는데 대신 입찰을 못 한 사람이 모두 오므로 둘 다 맞는 문구로 쓴다.
+	 * 포인트가 풀렸다는 말은 넣지 않는다. 뒤쪽은 묶인 포인트가 원래 없다
+	 */
+	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+	void handle(AutoBidFailedEvent e) {
+		send(e.userId(), NotificationType.AUTO_BID_FAILED, RefType.AUCTION, e.auctionId(),
+			"'%s' 경매의 자동입찰(최대 %,d원)이 포인트가 부족해 중지되었습니다. 지금은 최고 입찰자가 아닙니다."
+				.formatted(e.auctionTitle(), e.maxAmount()));
 	}
 
 	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)

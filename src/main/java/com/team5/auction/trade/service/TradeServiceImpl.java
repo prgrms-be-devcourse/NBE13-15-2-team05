@@ -7,8 +7,10 @@ import com.team5.auction.point.service.Fee;
 import com.team5.auction.point.service.FeeCalculator;
 import com.team5.auction.point.service.PointService;
 import com.team5.auction.trade.domain.*;
+import com.team5.auction.trade.dto.AdminTradeResponse;
 import com.team5.auction.trade.dto.TradeDetailResponse;
 import com.team5.auction.trade.dto.TradeResponse;
+import com.team5.auction.trade.dto.TradeStats;
 import com.team5.auction.trade.event.TradeCanceledEvent;
 import com.team5.auction.trade.event.TradeConfirmSoonEvent;
 import com.team5.auction.trade.event.TradeCreatedEvent;
@@ -27,7 +29,9 @@ import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.user.domain.User;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -185,6 +189,38 @@ public class TradeServiceImpl implements TradeService {
 		trade.markConfirmSoonNotified();
 		applicationEventPublisher.publishEvent(new TradeConfirmSoonEvent(trade.getId(), trade.getAuction().getTitle(),
 				trade.getBuyer().getId(), trade.getAutoConfirmAt()));
+	}
+
+	@Override
+	public Page<AdminTradeResponse> getAdminTrade(TradeStatus status, Pageable pageable) {
+		// 운영자 거래 목록, status가 없으면 전체 상태 (경매 함께 로딩)
+		Page<Trade> trades = status == null
+				? tradeRepository.findAllBy(pageable)
+				: tradeRepository.findByStatus(status, pageable);
+
+		return trades.map(AdminTradeResponse::from);
+	}
+
+	@Override
+	public TradeStats getStats(LocalDate from, LocalDate to) {
+		// [from, to) 기간 통계
+		LocalDateTime start = from.atStartOfDay();
+		LocalDateTime end = to.plusDays(1).atStartOfDay();
+		// 거래 건수·거래액은 낙찰 시각(tradedAt) 기준
+		long tradeCount = tradeRepository.countTradedBetween(start, end);
+		long tradeAmount = tradeRepository.sumPriceTradedBetween(start, end);
+		// 수수료 수익은 구매확정 시각(confirmedAt) 기준
+		long feeRevenue = tradeRepository.sumFeeConfirmedBetween(start, end);
+		// 취소 건수는 취소 시각(canceledAt) 기준
+		long canceledCount = tradeRepository.countCanceledBetween(start, end);
+
+		return TradeStats.of(tradeCount, tradeAmount, feeRevenue, canceledCount);
+	}
+
+	@Override
+	public boolean hasOngoingTradeAsSeller(Long userId) {
+		return tradeRepository.existsBySeller_IdAndStatusIn(
+				userId, List.of(TradeStatus.PAID, TradeStatus.SHIPPED));
 	}
 
 	/** 거래 취소 공통 처리. 운영자 취소와 송장 기한 스케줄러가 같이 씁니다. (R-55, R-56) */
