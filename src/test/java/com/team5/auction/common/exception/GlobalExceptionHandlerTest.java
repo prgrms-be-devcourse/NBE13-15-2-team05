@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import com.team5.auction.common.response.ApiResponse;
 
@@ -78,6 +79,12 @@ class GlobalExceptionHandlerTest {
 		@GetMapping("/test/unexpected")
 		ApiResponse<Void> unexpected() {
 			throw new IllegalStateException("boom");
+		}
+
+		// 실제로는 컨트롤러 전에 multipart를 파싱하다 나지만, 처리 경로(ResponseEntityExceptionHandler)는 같다
+		@PostMapping("/test/upload")
+		ApiResponse<Void> upload() {
+			throw new MaxUploadSizeExceededException(5 * 1024 * 1024);
 		}
 	}
 
@@ -214,6 +221,15 @@ class GlobalExceptionHandlerTest {
 		mockMvc.perform(get("/test/lock-timeout"))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.error.code").value("CONCURRENT_UPDATE"));
+	}
+
+	@Test
+	void 업로드_한도를_넘으면_413이_아니라_400_IMAGE_TOO_LARGE() throws Exception {
+		mockMvc.perform(post("/test/upload"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.success").value(false))
+			.andExpect(jsonPath("$.error.code").value("IMAGE_TOO_LARGE"))
+			.andExpect(jsonPath("$.error.message").value("이미지는 5MB까지 올릴 수 있습니다."));
 	}
 
 	@Test
