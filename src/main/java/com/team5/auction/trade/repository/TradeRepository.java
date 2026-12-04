@@ -55,4 +55,5 @@ public interface TradeRepository extends JpaRepository<Trade, Long> {
     Page<Trade> findAllBy(Pageable pageable);
 
 
+    Trade findTradeById(Long id);
 }

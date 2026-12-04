@@ -9,8 +9,13 @@ import com.team5.auction.chat.exception.ChatErrorCode;
 import com.team5.auction.chat.repository.ChatMessageRepository;
 import com.team5.auction.chat.repository.ChatRoomRepository;
 import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.trade.domain.Trade;
 import com.team5.auction.trade.exception.TradeErrorCode;
+import com.team5.auction.trade.repository.TradeRepository;
+import com.team5.auction.trade.service.TradeServiceImpl;
 import com.team5.auction.user.domain.Role;
+import com.team5.auction.user.domain.User;
+import com.team5.auction.user.exception.UserErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
@@ -28,6 +33,7 @@ public class ChatServiceImpl implements ChatService{
 
     private final ChatMessageRepository chatMessageRepository;
     private final ChatRoomRepository chatRoomRepository;
+    private final TradeRepository tradeRepository;
 
     @Override
     public List<ChatRoomResponse> getChats(Long userId) {
@@ -80,7 +86,34 @@ public class ChatServiceImpl implements ChatService{
     @Transactional
     @Override
     public ChatMessageResponse sendMessage(Long userId, Long tradeId, String content) {
-        throw new UnsupportedOperationException("미구현");
+        Trade trade = tradeRepository.findById(tradeId).orElseThrow(() -> new BusinessException(TradeErrorCode.TRADE_NOT_FOUND));
+
+        // 거래 당사자만 보낼 수 있다. 운영자도 보낼 수 없다 (R-121)
+        if (!trade.isParticipant(userId)) {
+            throw new BusinessException(ChatErrorCode.CHAT_NOT_PARTICIPANT);
+        }
+
+        // 보낸 사람은 거래에 이미 있는 구매자·판매자를 쓴다. 회원을 따로 조회하지 않는다
+        User sender = trade.isBuyer(userId) ? trade.getBuyer() : trade.getSeller();
+        // 탈퇴해도 액세스 토큰은 만료 전까지 살아 있어 전송을 여기서 막는다 (R-78)
+        if (sender.isWithdrawn()) {
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+        }
+
+        // 채팅방이 없으면(기능 전 거래 등) 첫 전송 때 만든다 (계약서 9.7)
+        ChatRoom room = chatRoomRepository.findByTrade_Id(tradeId)
+                .orElseGet(() -> chatRoomRepository.save(ChatRoom.create(trade)));
+
+        // 거래가 PAID·SHIPPED일 때만 보낼 수 있다 (R-122)
+        if (!room.isOpen()) {
+            throw new BusinessException(ChatErrorCode.CHAT_CLOSED);
+        }
+
+        // 빈 메시지·1,000자 초과는 create에서 CHAT_MESSAGE_INVALID로 막는다 (R-123)
+        ChatMessage message = chatMessageRepository.save(ChatMessage.create(room, sender, content));
+
+        // 보낸 사람 기준 응답이라 mine은 true
+        return ChatMessageResponse.of(message, userId);
     }
 
     @Transactional

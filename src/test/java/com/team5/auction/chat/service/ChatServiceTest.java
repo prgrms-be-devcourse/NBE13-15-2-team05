@@ -30,8 +30,10 @@ import com.team5.auction.chat.repository.ChatRoomRepository;
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.trade.domain.Trade;
 import com.team5.auction.trade.exception.TradeErrorCode;
+import com.team5.auction.trade.repository.TradeRepository;
 import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.domain.User;
+import com.team5.auction.user.exception.UserErrorCode;
 
 /** ChatServiceImpl 단위 테스트. DB 없이 Mockito로 돕니다. */
 @ExtendWith(MockitoExtension.class)
@@ -43,6 +45,7 @@ class ChatServiceTest {
 
 	@Mock ChatMessageRepository chatMessageRepository;
 	@Mock ChatRoomRepository chatRoomRepository;
+	@Mock TradeRepository tradeRepository;
 	@Mock ChatRoom room;
 	@Mock Trade trade;
 	@Mock Auction auction;
@@ -263,6 +266,148 @@ class ChatServiceTest {
 				.isInstanceOf(BusinessException.class)
 				.extracting("errorCode")
 				.isEqualTo(TradeErrorCode.TRADE_NOT_FOUND);
+		}
+	}
+
+	@Nested
+	class 메시지_전송 {
+
+		@Mock User sender;
+
+		/** 구매자(USER_ID)가 진행 중인 거래 #10의 기존 방에 보내는 상황 */
+		private void 구매자가_열린_방에_보낸다() {
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(true);
+			given(trade.isBuyer(USER_ID)).willReturn(true);
+			given(trade.getBuyer()).willReturn(sender);
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
+			given(room.isOpen()).willReturn(true);
+		}
+
+		@Test
+		void 당사자는_메시지를_보낼_수_있다() {
+			// given
+			구매자가_열린_방에_보낸다();
+			given(sender.getId()).willReturn(USER_ID);
+			given(chatMessageRepository.save(any(ChatMessage.class))).willAnswer(inv -> inv.getArgument(0));
+
+			// when
+			ChatMessageResponse result = chatService.sendMessage(USER_ID, TRADE_ID, "송장 등록했어요");
+
+			// then
+			assertThat(result.content()).isEqualTo("송장 등록했어요");
+			assertThat(result.senderId()).isEqualTo(USER_ID);
+			assertThat(result.mine()).isTrue();
+			then(chatMessageRepository).should().save(any(ChatMessage.class));
+		}
+
+		@Test
+		void 판매자가_보내면_보낸_사람은_판매자다() {
+			// given
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(true);
+			given(trade.isBuyer(USER_ID)).willReturn(false);
+			given(trade.getSeller()).willReturn(sender);
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
+			given(room.isOpen()).willReturn(true);
+			given(sender.getId()).willReturn(USER_ID);
+			given(chatMessageRepository.save(any(ChatMessage.class))).willAnswer(inv -> inv.getArgument(0));
+
+			// when
+			chatService.sendMessage(USER_ID, TRADE_ID, "안녕하세요");
+
+			// then
+			then(chatMessageRepository).should().save(argThat(message -> message.getSender() == sender));
+		}
+
+		@Test
+		void 채팅방이_없으면_만들어서_보낸다() {
+			// given
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(true);
+			given(trade.isBuyer(USER_ID)).willReturn(true);
+			given(trade.getBuyer()).willReturn(sender);
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.empty());
+			given(chatRoomRepository.save(any(ChatRoom.class))).willReturn(room);
+			given(room.isOpen()).willReturn(true);
+			given(sender.getId()).willReturn(USER_ID);
+			given(chatMessageRepository.save(any(ChatMessage.class))).willAnswer(inv -> inv.getArgument(0));
+
+			// when
+			chatService.sendMessage(USER_ID, TRADE_ID, "안녕하세요");
+
+			// then
+			then(chatRoomRepository).should().save(any(ChatRoom.class));
+		}
+
+		@Test
+		void 거래가_없으면_TRADE_NOT_FOUND() {
+			// given
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.empty());
+
+			// when & then
+			assertThatThrownBy(() -> chatService.sendMessage(USER_ID, TRADE_ID, "안녕하세요"))
+				.isInstanceOf(BusinessException.class)
+				.extracting("errorCode")
+				.isEqualTo(TradeErrorCode.TRADE_NOT_FOUND);
+		}
+
+		@Test
+		void 당사자가_아니면_CHAT_NOT_PARTICIPANT() {
+			// given
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(false);
+
+			// when & then
+			assertThatThrownBy(() -> chatService.sendMessage(USER_ID, TRADE_ID, "안녕하세요"))
+				.isInstanceOf(BusinessException.class)
+				.extracting("errorCode")
+				.isEqualTo(ChatErrorCode.CHAT_NOT_PARTICIPANT);
+			then(chatMessageRepository).should(never()).save(any());
+		}
+
+		@Test
+		void 탈퇴_회원이면_USER_WITHDRAWN() {
+			// given
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(true);
+			given(trade.isBuyer(USER_ID)).willReturn(true);
+			given(trade.getBuyer()).willReturn(sender);
+			given(sender.isWithdrawn()).willReturn(true);
+
+			// when & then
+			assertThatThrownBy(() -> chatService.sendMessage(USER_ID, TRADE_ID, "안녕하세요"))
+				.isInstanceOf(BusinessException.class)
+				.extracting("errorCode")
+				.isEqualTo(UserErrorCode.USER_WITHDRAWN);
+			then(chatMessageRepository).should(never()).save(any());
+		}
+
+		@Test
+		void 끝난_거래면_CHAT_CLOSED() {
+			// given
+			구매자가_열린_방에_보낸다();
+			given(room.isOpen()).willReturn(false);
+
+			// when & then
+			assertThatThrownBy(() -> chatService.sendMessage(USER_ID, TRADE_ID, "안녕하세요"))
+				.isInstanceOf(BusinessException.class)
+				.extracting("errorCode")
+				.isEqualTo(ChatErrorCode.CHAT_CLOSED);
+			then(chatMessageRepository).should(never()).save(any());
+		}
+
+		@Test
+		void 빈_메시지면_CHAT_MESSAGE_INVALID() {
+			// given
+			구매자가_열린_방에_보낸다();
+
+			// when & then
+			assertThatThrownBy(() -> chatService.sendMessage(USER_ID, TRADE_ID, "  "))
+				.isInstanceOf(BusinessException.class)
+				.extracting("errorCode")
+				.isEqualTo(ChatErrorCode.CHAT_MESSAGE_INVALID);
+			then(chatMessageRepository).should(never()).save(any());
 		}
 	}
 }
