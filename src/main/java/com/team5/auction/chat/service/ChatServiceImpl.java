@@ -20,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -132,5 +133,16 @@ public class ChatServiceImpl implements ChatService{
     @Override
     public void markAsRead(Long userId, Long tradeId, Long lastMessageId) {
         throw new UnsupportedOperationException("미구현");
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Override
+    public void createRoom(Long tradeId) {
+        if (chatRoomRepository.findByTrade_Id(tradeId).isPresent()) {
+            return;
+        }
+        Trade trade = tradeRepository.findById(tradeId)
+                .orElseThrow(() -> new BusinessException(TradeErrorCode.TRADE_NOT_FOUND));
+        chatRoomRepository.save(ChatRoom.create(trade));
     }
 }

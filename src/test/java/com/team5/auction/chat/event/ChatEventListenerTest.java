@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.BDDMockito.*;
 
 import java.time.LocalDateTime;
-import java.util.Optional;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -12,17 +11,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
-import com.team5.auction.chat.domain.ChatRoom;
 import com.team5.auction.chat.dto.ChatMessageResponse;
-import com.team5.auction.chat.repository.ChatRoomRepository;
-import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.chat.service.ChatService;
 import com.team5.auction.common.stream.UserStreamSender;
-import com.team5.auction.trade.domain.Trade;
 import com.team5.auction.trade.domain.TradeType;
 import com.team5.auction.trade.event.TradeCreatedEvent;
-import com.team5.auction.trade.exception.TradeErrorCode;
-import com.team5.auction.trade.repository.TradeRepository;
 
 /** ChatEventListener 단위 테스트. 리스너 메서드를 직접 호출해 커밋 뒤 동작만 확인한다 */
 @ExtendWith(MockitoExtension.class)
@@ -31,10 +26,7 @@ class ChatEventListenerTest {
 	private static final Long TRADE_ID = 10L;
 
 	@Mock UserStreamSender userStreamSender;
-	@Mock TradeRepository tradeRepository;
-	@Mock ChatRoomRepository chatRoomRepository;
-	@Mock Trade trade;
-	@Mock ChatRoom existingRoom;
+	@Mock ChatService chatService;
 
 	@InjectMocks ChatEventListener listener;
 
@@ -62,43 +54,22 @@ class ChatEventListenerTest {
 			new TradeCreatedEvent(TRADE_ID, 5L, "아이폰 팝니다", 1L, 2L, TradeType.BID_WIN, 10_000L);
 
 		@Test
-		void 방이_없으면_거래의_채팅방을_만든다() {
-			// given
-			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.empty());
-			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
-
+		void 거래의_채팅방_생성을_요청한다() {
 			// when
 			listener.onTradeCreated(event);
 
 			// then
-			then(chatRoomRepository).should().save(argThat(room -> room.getTrade() == trade));
+			then(chatService).should().createRoom(TRADE_ID);
 		}
 
 		@Test
-		void 지연_생성으로_방이_이미_있으면_만들지_않는다() {
-			// given
-			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(existingRoom));
-
-			// when
-			listener.onTradeCreated(event);
-
-			// then
-			then(chatRoomRepository).should(never()).save(any());
-			then(tradeRepository).shouldHaveNoInteractions();
-		}
-
-		@Test
-		void 거래가_없으면_TRADE_NOT_FOUND이고_방을_만들지_않는다() {
-			// given
-			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.empty());
-			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.empty());
+		void 방_생성이_실패해도_예외를_밖으로_던지지_않는다() {
+			// given: 첫 전송과 겹쳐 trade_id unique 위반이 난 경우. 지연 생성이 메운다
+			willThrow(new DataIntegrityViolationException("duplicate trade_id"))
+				.given(chatService).createRoom(TRADE_ID);
 
 			// when & then
-			assertThatThrownBy(() -> listener.onTradeCreated(event))
-				.isInstanceOf(BusinessException.class)
-				.extracting("errorCode")
-				.isEqualTo(TradeErrorCode.TRADE_NOT_FOUND);
-			then(chatRoomRepository).should(never()).save(any());
+			assertThatCode(() -> listener.onTradeCreated(event)).doesNotThrowAnyException();
 		}
 	}
 }
