@@ -367,6 +367,30 @@ class AuctionServiceTest {
 		then(auctionRepository).should().findAdminAuctionList(null, null, pageable);
 	}
 
+	// ===== 탈퇴 판단: 판매 중인 경매 (R-74) =====
+
+	@Test
+	void 판매_중인_경매가_있으면_true다() {
+		given(auctionRepository.existsBySellerIdAndStatus(1L, AuctionStatus.ACTIVE)).willReturn(true);
+
+		assertThat(auctionService.hasActiveAuctionAsSeller(1L)).isTrue();
+	}
+
+	@Test
+	void 판매_중인_경매가_없으면_false다() {
+		given(auctionRepository.existsBySellerIdAndStatus(1L, AuctionStatus.ACTIVE)).willReturn(false);
+
+		assertThat(auctionService.hasActiveAuctionAsSeller(1L)).isFalse();
+	}
+
+	@Test
+	void 판매_중_여부는_ACTIVE_상태로만_조회한다() {
+		auctionService.hasActiveAuctionAsSeller(1L);
+
+		then(auctionRepository).should().existsBySellerIdAndStatus(1L, AuctionStatus.ACTIVE);
+		then(auctionRepository).shouldHaveNoMoreInteractions();
+	}
+
 	// ===== 내 판매 목록 =====
 
 	@Test

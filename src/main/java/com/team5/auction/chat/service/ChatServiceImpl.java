@@ -20,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -148,5 +149,16 @@ public class ChatServiceImpl implements ChatService{
         // 구매자·판매자 중 내 읽음 위치만 갱신한다. 더 앞의 id로는 되돌리지 않는다 (R-124)
         // 트랜잭션 안에서 바꾼 값은 변경 감지로 커밋 때 저장된다
         room.markRead(userId, lastMessageId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Override
+    public void createRoom(Long tradeId) {
+        if (chatRoomRepository.findByTrade_Id(tradeId).isPresent()) {
+            return;
+        }
+        Trade trade = tradeRepository.findById(tradeId)
+                .orElseThrow(() -> new BusinessException(TradeErrorCode.TRADE_NOT_FOUND));
+        chatRoomRepository.save(ChatRoom.create(trade));
     }
 }

@@ -469,61 +469,48 @@ class ChatServiceTest {
 		}
 	}
 
-	/** 구매자·판매자 구분과 뒤로 되돌리지 않는 규칙은 ChatRoomTest에서 확인한다 */
+	/** 거래 생성 이벤트에서 부른다. 실패 처리는 ChatEventListener가 한다 */
 	@Nested
-	class 읽음_처리 {
+	class 채팅방_생성 {
 
 		@Test
-		void 당사자면_방의_읽음_위치를_갱신한다() {
+		void 방이_없으면_거래의_채팅방을_만든다() {
 			// given
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.empty());
 			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
-			given(trade.isParticipant(USER_ID)).willReturn(true);
+
+			// when
+			chatService.createRoom(TRADE_ID);
+
+			// then
+			then(chatRoomRepository).should().save(argThat(created -> created.getTrade() == trade));
+		}
+
+		@Test
+		void 지연_생성으로_방이_이미_있으면_만들지_않는다() {
+			// given
 			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
 
 			// when
-			chatService.markAsRead(USER_ID, TRADE_ID, 50L);
+			chatService.createRoom(TRADE_ID);
 
 			// then
-			then(room).should().markRead(USER_ID, 50L);
-		}
-
-		@Test
-		void 채팅방이_없으면_아무것도_하지_않는다() {
-			// given: 채팅 기능 전에 만들어진 거래라 방이 없다
-			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
-			given(trade.isParticipant(USER_ID)).willReturn(true);
-			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.empty());
-
-			// when & then
-			assertThatCode(() -> chatService.markAsRead(USER_ID, TRADE_ID, 50L)).doesNotThrowAnyException();
 			then(chatRoomRepository).should(never()).save(any());
-		}
-
-		@Test
-		void 당사자가_아니면_CHAT_NOT_PARTICIPANT() {
-			// given: 운영자도 당사자가 아니면 읽음 위치를 바꿀 수 없다 (R-121)
-			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
-			given(trade.isParticipant(USER_ID)).willReturn(false);
-
-			// when & then
-			assertThatThrownBy(() -> chatService.markAsRead(USER_ID, TRADE_ID, 50L))
-				.isInstanceOf(BusinessException.class)
-				.extracting("errorCode")
-				.isEqualTo(ChatErrorCode.CHAT_NOT_PARTICIPANT);
-			then(room).should(never()).markRead(any(), any());
+			then(tradeRepository).shouldHaveNoInteractions();
 		}
 
 		@Test
 		void 거래가_없으면_TRADE_NOT_FOUND() {
 			// given
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.empty());
 			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.empty());
 
 			// when & then
-			assertThatThrownBy(() -> chatService.markAsRead(USER_ID, TRADE_ID, 50L))
+			assertThatThrownBy(() -> chatService.createRoom(TRADE_ID))
 				.isInstanceOf(BusinessException.class)
 				.extracting("errorCode")
 				.isEqualTo(TradeErrorCode.TRADE_NOT_FOUND);
-			then(room).should(never()).markRead(any(), any());
+			then(chatRoomRepository).should(never()).save(any());
 		}
 	}
 }

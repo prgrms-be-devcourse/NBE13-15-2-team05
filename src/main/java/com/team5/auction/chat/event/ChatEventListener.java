@@ -1,17 +1,11 @@
 package com.team5.auction.chat.event;
 
-import com.team5.auction.chat.domain.ChatRoom;
-import com.team5.auction.chat.repository.ChatRoomRepository;
-import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.chat.service.ChatService;
 import com.team5.auction.common.stream.UserStreamSender;
-import com.team5.auction.trade.domain.Trade;
 import com.team5.auction.trade.event.TradeCreatedEvent;
-import com.team5.auction.trade.exception.TradeErrorCode;
-import com.team5.auction.trade.repository.TradeRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
@@ -20,16 +14,18 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * - 메시지 저장이 커밋되면 상대에게 실시간으로 보낸다
  * - 거래가 만들어지면 그 거래의 채팅방을 만든다
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class ChatEventListener {
 
-    /** SSE 이벤트 이름. "connected", "notification"은 알림 스트림이 쓰므로 피한다 */
+    /**
+     * SSE 이벤트 이름. "connected", "notification"은 알림 스트림이 쓰므로 피한다
+     */
     static final String CHAT = "chat";
 
     private final UserStreamSender userStreamSender;
-    private final TradeRepository tradeRepository;
-    private final ChatRoomRepository chatRoomRepository;
+    private final ChatService chatService;
 
     /**
      * 메시지 저장이 커밋된 뒤 상대에게 알림 스트림으로 보낸다 (R-125)
@@ -47,15 +43,11 @@ public class ChatEventListener {
      * 여기서 실패해도 거래는 그대로이고, 첫 조회·전송 때 지연 생성이 메운다
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     void onTradeCreated(TradeCreatedEvent event) {
-        // 지연 생성으로 방이 먼저 생겼으면 건너뛴다. trade_id가 unique라 다시 저장하면 오류가 난다
-        if (chatRoomRepository.findByTrade_Id(event.tradeId()).isPresent()) {
-            return;
+        try {
+            chatService.createRoom(event.tradeId());
+        } catch (RuntimeException ex) {
+            log.warn("채팅방 생성 실패. tradeId={}", event.tradeId(), ex);
         }
-
-        Trade trade = tradeRepository.findById(event.tradeId())
-                .orElseThrow(() -> new BusinessException(TradeErrorCode.TRADE_NOT_FOUND));
-        chatRoomRepository.save(ChatRoom.create(trade));
     }
 }

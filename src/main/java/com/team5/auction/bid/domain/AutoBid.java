@@ -86,12 +86,12 @@ public class AutoBid extends BaseEntity {
 		finish(AutoBidStatus.FAILED);
 	}
 
-	/** 본인 취소 (R-110). 이미 한 입찰은 남는다 */
+	/** 본인 취소 (R-110), 탈퇴 (R-113). 이미 한 입찰은 남는다 */
 	public void cancel() {
 		finish(AutoBidStatus.CANCELED);
 	}
 
-	/** 경매 종료·탈퇴 (R-111, 계약서 9.2) */
+	/** 경매 종료 (R-111, 계약서 9.4) */
 	public void end() {
 		finish(AutoBidStatus.ENDED);
 	}
