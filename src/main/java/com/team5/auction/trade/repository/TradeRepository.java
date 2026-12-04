@@ -54,6 +54,4 @@ public interface TradeRepository extends JpaRepository<Trade, Long> {
     @EntityGraph(attributePaths = {"auction", "buyer", "seller"})
     Page<Trade> findAllBy(Pageable pageable);
 
-
-    Trade findTradeById(Long id);
 }

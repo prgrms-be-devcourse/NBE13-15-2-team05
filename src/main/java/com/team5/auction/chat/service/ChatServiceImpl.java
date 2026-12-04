@@ -5,6 +5,7 @@ import com.team5.auction.chat.domain.ChatRoom;
 import com.team5.auction.chat.dto.ChatMessageListResponse;
 import com.team5.auction.chat.dto.ChatMessageResponse;
 import com.team5.auction.chat.dto.ChatRoomResponse;
+import com.team5.auction.chat.event.ChatMessageSentEvent;
 import com.team5.auction.chat.exception.ChatErrorCode;
 import com.team5.auction.chat.repository.ChatMessageRepository;
 import com.team5.auction.chat.repository.ChatRoomRepository;
@@ -12,11 +13,11 @@ import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.trade.domain.Trade;
 import com.team5.auction.trade.exception.TradeErrorCode;
 import com.team5.auction.trade.repository.TradeRepository;
-import com.team5.auction.trade.service.TradeServiceImpl;
 import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.domain.User;
 import com.team5.auction.user.exception.UserErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +35,7 @@ public class ChatServiceImpl implements ChatService{
     private final ChatMessageRepository chatMessageRepository;
     private final ChatRoomRepository chatRoomRepository;
     private final TradeRepository tradeRepository;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     @Override
     public List<ChatRoomResponse> getChats(Long userId) {
@@ -58,14 +60,20 @@ public class ChatServiceImpl implements ChatService{
 
     @Override
     public ChatMessageListResponse getMessages(Long userId, Role role, Long tradeId, Long before, int size) {
-        // 채팅방은 거래당 하나라 tradeId로 찾는다 (R-120)
-        ChatRoom room = chatRoomRepository.findByTrade_Id(tradeId)
+        // 거래부터 확인한다. 거래가 없으면 TRADE_NOT_FOUND
+        Trade trade = tradeRepository.findById(tradeId)
                 .orElseThrow(() -> new BusinessException(TradeErrorCode.TRADE_NOT_FOUND));
 
         // 거래 당사자가 아니어도 운영자는 읽을 수 있다 (R-121)
         boolean isAdmin = role == Role.ADMIN;
-        if (!room.isParticipant(userId) && !isAdmin) {
+        if (!trade.isParticipant(userId) && !isAdmin) {
             throw new BusinessException(ChatErrorCode.CHAT_NOT_PARTICIPANT);
+        }
+
+        // 방이 아직 없으면(기능 전 거래) 메시지도 없으니 빈 목록. 방은 첫 전송 때 만든다
+        ChatRoom room = chatRoomRepository.findByTrade_Id(tradeId).orElse(null);
+        if (room == null) {
+            return ChatMessageListResponse.of(List.of(), userId, false);
         }
 
         // 최신순(Desc)으로 size + 1개를 가져온다. 남는 1개는 더 이전 메시지가 있는지 확인하는 용도 (R-125)
@@ -111,6 +119,10 @@ public class ChatServiceImpl implements ChatService{
 
         // 빈 메시지·1,000자 초과는 create에서 CHAT_MESSAGE_INVALID로 막는다 (R-123)
         ChatMessage message = chatMessageRepository.save(ChatMessage.create(room, sender, content));
+
+        Long receiverId = trade.getCounterpart(userId).getId();
+        applicationEventPublisher.publishEvent(new ChatMessageSentEvent(
+                receiverId, ChatMessageResponse.of(message, receiverId)));
 
         // 보낸 사람 기준 응답이라 mine은 true
         return ChatMessageResponse.of(message, userId);

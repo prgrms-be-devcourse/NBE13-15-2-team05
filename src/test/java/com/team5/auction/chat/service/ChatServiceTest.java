@@ -13,14 +13,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.chat.domain.ChatMessage;
 import com.team5.auction.chat.domain.ChatRoom;
+import com.team5.auction.chat.event.ChatMessageSentEvent;
 import com.team5.auction.chat.dto.ChatMessageListResponse;
 import com.team5.auction.chat.dto.ChatMessageResponse;
 import com.team5.auction.chat.dto.ChatRoomResponse;
@@ -46,6 +49,7 @@ class ChatServiceTest {
 	@Mock ChatMessageRepository chatMessageRepository;
 	@Mock ChatRoomRepository chatRoomRepository;
 	@Mock TradeRepository tradeRepository;
+	@Mock ApplicationEventPublisher applicationEventPublisher;
 	@Mock ChatRoom room;
 	@Mock Trade trade;
 	@Mock Auction auction;
@@ -167,8 +171,9 @@ class ChatServiceTest {
 		void before가_없으면_최신_size개를_오래된_순으로_준다() {
 			// given: 최신 3개 + 확인용 1개 = 100~97
 			List<ChatMessage> messages = messagesDesc(100, 97);
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(true);
 			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
-			given(room.isParticipant(USER_ID)).willReturn(true);
 			given(chatMessageRepository.findByRoomOrderByIdDesc(room, Limit.of(4))).willReturn(messages);
 
 			// when
@@ -183,8 +188,9 @@ class ChatServiceTest {
 		void before가_있으면_그보다_이전_메시지를_준다() {
 			// given
 			List<ChatMessage> messages = messagesDesc(80, 77);
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(true);
 			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
-			given(room.isParticipant(USER_ID)).willReturn(true);
 			given(chatMessageRepository.findByRoomAndIdLessThanOrderByIdDesc(room, 81L, Limit.of(4)))
 				.willReturn(messages);
 
@@ -200,8 +206,9 @@ class ChatServiceTest {
 		void 남은_메시지가_size_이하면_hasMore는_false다() {
 			// given: 2개만 남음
 			List<ChatMessage> messages = messagesDesc(2, 1);
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(true);
 			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
-			given(room.isParticipant(USER_ID)).willReturn(true);
 			given(chatMessageRepository.findByRoomAndIdLessThanOrderByIdDesc(room, 3L, Limit.of(4)))
 				.willReturn(messages);
 
@@ -217,8 +224,9 @@ class ChatServiceTest {
 		void 내가_보낸_메시지인지_표시한다() {
 			// given
 			List<ChatMessage> messages = messagesDesc(1, 1);
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(OTHER_ID)).willReturn(true);
 			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
-			given(room.isParticipant(OTHER_ID)).willReturn(true);
 			given(chatMessageRepository.findByRoomOrderByIdDesc(room, Limit.of(4))).willReturn(messages);
 
 			// when
@@ -231,8 +239,9 @@ class ChatServiceTest {
 		@Test
 		void 운영자는_당사자가_아니어도_읽을_수_있다() {
 			// given
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(false);
 			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
-			given(room.isParticipant(USER_ID)).willReturn(false);
 			given(chatMessageRepository.findByRoomOrderByIdDesc(room, Limit.of(4))).willReturn(new ArrayList<>());
 
 			// when
@@ -246,8 +255,8 @@ class ChatServiceTest {
 		@Test
 		void 당사자가_아니면_CHAT_NOT_PARTICIPANT() {
 			// given
-			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
-			given(room.isParticipant(USER_ID)).willReturn(false);
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(false);
 
 			// when & then
 			assertThatThrownBy(() -> chatService.getMessages(USER_ID, Role.USER, TRADE_ID, null, 3))
@@ -257,9 +266,25 @@ class ChatServiceTest {
 		}
 
 		@Test
-		void 채팅방이_없으면_TRADE_NOT_FOUND() {
-			// given
+		void 채팅방이_없으면_빈_목록을_주고_방은_만들지_않는다() {
+			// given: 채팅 기능 전에 만들어진 거래라 방이 없다
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.of(trade));
+			given(trade.isParticipant(USER_ID)).willReturn(true);
 			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.empty());
+
+			// when
+			ChatMessageListResponse result = chatService.getMessages(USER_ID, Role.USER, TRADE_ID, null, 3);
+
+			// then
+			assertThat(result.messages()).isEmpty();
+			assertThat(result.hasMore()).isFalse();
+			then(chatRoomRepository).should(never()).save(any());
+		}
+
+		@Test
+		void 거래가_없으면_TRADE_NOT_FOUND() {
+			// given
+			given(tradeRepository.findById(TRADE_ID)).willReturn(Optional.empty());
 
 			// when & then
 			assertThatThrownBy(() -> chatService.getMessages(USER_ID, Role.USER, TRADE_ID, null, 3))
@@ -271,6 +296,8 @@ class ChatServiceTest {
 
 	@Nested
 	class 메시지_전송 {
+
+		private static final Long COUNTERPART_ID = 2L;
 
 		@Mock User sender;
 
@@ -290,6 +317,8 @@ class ChatServiceTest {
 			구매자가_열린_방에_보낸다();
 			given(sender.getId()).willReturn(USER_ID);
 			given(chatMessageRepository.save(any(ChatMessage.class))).willAnswer(inv -> inv.getArgument(0));
+			given(trade.getCounterpart(USER_ID)).willReturn(counterpart);
+			given(counterpart.getId()).willReturn(COUNTERPART_ID);
 
 			// when
 			ChatMessageResponse result = chatService.sendMessage(USER_ID, TRADE_ID, "송장 등록했어요");
@@ -299,6 +328,27 @@ class ChatServiceTest {
 			assertThat(result.senderId()).isEqualTo(USER_ID);
 			assertThat(result.mine()).isTrue();
 			then(chatMessageRepository).should().save(any(ChatMessage.class));
+		}
+
+		@Test
+		void 저장한_뒤_상대에게_보낼_이벤트를_발행한다() {
+			// given
+			구매자가_열린_방에_보낸다();
+			given(sender.getId()).willReturn(USER_ID);
+			given(chatMessageRepository.save(any(ChatMessage.class))).willAnswer(inv -> inv.getArgument(0));
+			given(trade.getCounterpart(USER_ID)).willReturn(counterpart);
+			given(counterpart.getId()).willReturn(COUNTERPART_ID);
+
+			// when
+			chatService.sendMessage(USER_ID, TRADE_ID, "송장 등록했어요");
+
+			// then: 받는 사람은 상대방이고, 상대 화면 기준이라 mine은 false
+			ArgumentCaptor<ChatMessageSentEvent> captor = ArgumentCaptor.forClass(ChatMessageSentEvent.class);
+			then(applicationEventPublisher).should().publishEvent(captor.capture());
+			ChatMessageSentEvent event = captor.getValue();
+			assertThat(event.receiverId()).isEqualTo(COUNTERPART_ID);
+			assertThat(event.message().content()).isEqualTo("송장 등록했어요");
+			assertThat(event.message().mine()).isFalse();
 		}
 
 		@Test
@@ -312,6 +362,8 @@ class ChatServiceTest {
 			given(room.isOpen()).willReturn(true);
 			given(sender.getId()).willReturn(USER_ID);
 			given(chatMessageRepository.save(any(ChatMessage.class))).willAnswer(inv -> inv.getArgument(0));
+			given(trade.getCounterpart(USER_ID)).willReturn(counterpart);
+			given(counterpart.getId()).willReturn(COUNTERPART_ID);
 
 			// when
 			chatService.sendMessage(USER_ID, TRADE_ID, "안녕하세요");
@@ -332,6 +384,8 @@ class ChatServiceTest {
 			given(room.isOpen()).willReturn(true);
 			given(sender.getId()).willReturn(USER_ID);
 			given(chatMessageRepository.save(any(ChatMessage.class))).willAnswer(inv -> inv.getArgument(0));
+			given(trade.getCounterpart(USER_ID)).willReturn(counterpart);
+			given(counterpart.getId()).willReturn(COUNTERPART_ID);
 
 			// when
 			chatService.sendMessage(USER_ID, TRADE_ID, "안녕하세요");
@@ -364,6 +418,7 @@ class ChatServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ChatErrorCode.CHAT_NOT_PARTICIPANT);
 			then(chatMessageRepository).should(never()).save(any());
+			then(applicationEventPublisher).should(never()).publishEvent(any());
 		}
 
 		@Test
@@ -381,6 +436,7 @@ class ChatServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(UserErrorCode.USER_WITHDRAWN);
 			then(chatMessageRepository).should(never()).save(any());
+			then(applicationEventPublisher).should(never()).publishEvent(any());
 		}
 
 		@Test
@@ -395,6 +451,7 @@ class ChatServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ChatErrorCode.CHAT_CLOSED);
 			then(chatMessageRepository).should(never()).save(any());
+			then(applicationEventPublisher).should(never()).publishEvent(any());
 		}
 
 		@Test
@@ -408,6 +465,7 @@ class ChatServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ChatErrorCode.CHAT_MESSAGE_INVALID);
 			then(chatMessageRepository).should(never()).save(any());
+			then(applicationEventPublisher).should(never()).publishEvent(any());
 		}
 	}
 }
