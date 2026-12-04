@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.BDDMockito.*;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.LongStream;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -14,14 +16,21 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Limit;
 
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.chat.domain.ChatMessage;
 import com.team5.auction.chat.domain.ChatRoom;
+import com.team5.auction.chat.dto.ChatMessageListResponse;
+import com.team5.auction.chat.dto.ChatMessageResponse;
 import com.team5.auction.chat.dto.ChatRoomResponse;
+import com.team5.auction.chat.exception.ChatErrorCode;
 import com.team5.auction.chat.repository.ChatMessageRepository;
 import com.team5.auction.chat.repository.ChatRoomRepository;
+import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.trade.domain.Trade;
+import com.team5.auction.trade.exception.TradeErrorCode;
+import com.team5.auction.user.domain.Role;
 import com.team5.auction.user.domain.User;
 
 /** ChatServiceImpl 단위 테스트. DB 없이 Mockito로 돕니다. */
@@ -123,5 +132,137 @@ class ChatServiceTest {
 
 		// when & then
 		assertThat(chatService.getChats(USER_ID)).isEmpty();
+	}
+
+	@Nested
+	class 메시지_목록 {
+
+		private static final Long OTHER_ID = 2L;
+
+		/**
+		 * id가 from부터 to까지 내림차순인 메시지 (레포지토리가 Desc로 돌려주는 모양)
+		 * 확인용으로 더 가져온 1개는 응답에서 빠져 스텁이 안 쓰일 수 있어 lenient로 둔다
+		 */
+		private List<ChatMessage> messagesDesc(long from, long to) {
+			User sender = mock(User.class);
+			lenient().when(sender.getId()).thenReturn(OTHER_ID);
+			return new ArrayList<>(LongStream.iterate(from, id -> id >= to, id -> id - 1)
+				.mapToObj(id -> {
+					ChatMessage message = mock(ChatMessage.class);
+					lenient().when(message.getId()).thenReturn(id);
+					lenient().when(message.getSender()).thenReturn(sender);
+					return message;
+				})
+				.toList());
+		}
+
+		private List<Long> ids(ChatMessageListResponse response) {
+			return response.messages().stream().map(ChatMessageResponse::id).toList();
+		}
+
+		@Test
+		void before가_없으면_최신_size개를_오래된_순으로_준다() {
+			// given: 최신 3개 + 확인용 1개 = 100~97
+			List<ChatMessage> messages = messagesDesc(100, 97);
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
+			given(room.isParticipant(USER_ID)).willReturn(true);
+			given(chatMessageRepository.findByRoomOrderByIdDesc(room, Limit.of(4))).willReturn(messages);
+
+			// when
+			ChatMessageListResponse result = chatService.getMessages(USER_ID, Role.USER, TRADE_ID, null, 3);
+
+			// then
+			assertThat(ids(result)).containsExactly(98L, 99L, 100L);
+			assertThat(result.hasMore()).isTrue();
+		}
+
+		@Test
+		void before가_있으면_그보다_이전_메시지를_준다() {
+			// given
+			List<ChatMessage> messages = messagesDesc(80, 77);
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
+			given(room.isParticipant(USER_ID)).willReturn(true);
+			given(chatMessageRepository.findByRoomAndIdLessThanOrderByIdDesc(room, 81L, Limit.of(4)))
+				.willReturn(messages);
+
+			// when
+			ChatMessageListResponse result = chatService.getMessages(USER_ID, Role.USER, TRADE_ID, 81L, 3);
+
+			// then
+			assertThat(ids(result)).containsExactly(78L, 79L, 80L);
+			assertThat(result.hasMore()).isTrue();
+		}
+
+		@Test
+		void 남은_메시지가_size_이하면_hasMore는_false다() {
+			// given: 2개만 남음
+			List<ChatMessage> messages = messagesDesc(2, 1);
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
+			given(room.isParticipant(USER_ID)).willReturn(true);
+			given(chatMessageRepository.findByRoomAndIdLessThanOrderByIdDesc(room, 3L, Limit.of(4)))
+				.willReturn(messages);
+
+			// when
+			ChatMessageListResponse result = chatService.getMessages(USER_ID, Role.USER, TRADE_ID, 3L, 3);
+
+			// then
+			assertThat(ids(result)).containsExactly(1L, 2L);
+			assertThat(result.hasMore()).isFalse();
+		}
+
+		@Test
+		void 내가_보낸_메시지인지_표시한다() {
+			// given
+			List<ChatMessage> messages = messagesDesc(1, 1);
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
+			given(room.isParticipant(OTHER_ID)).willReturn(true);
+			given(chatMessageRepository.findByRoomOrderByIdDesc(room, Limit.of(4))).willReturn(messages);
+
+			// when
+			ChatMessageListResponse result = chatService.getMessages(OTHER_ID, Role.USER, TRADE_ID, null, 3);
+
+			// then
+			assertThat(result.messages().get(0).mine()).isTrue();
+		}
+
+		@Test
+		void 운영자는_당사자가_아니어도_읽을_수_있다() {
+			// given
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
+			given(room.isParticipant(USER_ID)).willReturn(false);
+			given(chatMessageRepository.findByRoomOrderByIdDesc(room, Limit.of(4))).willReturn(new ArrayList<>());
+
+			// when
+			ChatMessageListResponse result = chatService.getMessages(USER_ID, Role.ADMIN, TRADE_ID, null, 3);
+
+			// then
+			assertThat(result.messages()).isEmpty();
+			assertThat(result.hasMore()).isFalse();
+		}
+
+		@Test
+		void 당사자가_아니면_CHAT_NOT_PARTICIPANT() {
+			// given
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.of(room));
+			given(room.isParticipant(USER_ID)).willReturn(false);
+
+			// when & then
+			assertThatThrownBy(() -> chatService.getMessages(USER_ID, Role.USER, TRADE_ID, null, 3))
+				.isInstanceOf(BusinessException.class)
+				.extracting("errorCode")
+				.isEqualTo(ChatErrorCode.CHAT_NOT_PARTICIPANT);
+		}
+
+		@Test
+		void 채팅방이_없으면_TRADE_NOT_FOUND() {
+			// given
+			given(chatRoomRepository.findByTrade_Id(TRADE_ID)).willReturn(Optional.empty());
+
+			// when & then
+			assertThatThrownBy(() -> chatService.getMessages(USER_ID, Role.USER, TRADE_ID, null, 3))
+				.isInstanceOf(BusinessException.class)
+				.extracting("errorCode")
+				.isEqualTo(TradeErrorCode.TRADE_NOT_FOUND);
+		}
 	}
 }
