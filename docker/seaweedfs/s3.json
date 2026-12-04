@@ -1,0 +1,13 @@
+{
+  "identities": [
+    {
+      "name": "auction-app",
+      "credentials": [{ "accessKey": "auction", "secretKey": "auction-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    },
+    {
+      "name": "anonymous",
+      "actions": ["Read:auction-images"]
+    }
+  ]
+}

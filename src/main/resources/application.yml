@@ -13,12 +13,29 @@ spring:
   jackson:
     time-zone: Asia/Seoul
 
+  servlet:
+    multipart:
+      max-file-size: 5MB          # auction.image.max-file-size와 같게 맞춘다 (R-81)
+      max-request-size: 6MB
+
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:16379}
       repositories:
         enabled: false
+
+# ---- 이미지 저장소 (R-85) ----
+# 로컬은 compose.yaml의 SeaweedFS(S3 호환)를 쓴다. 계정은 docker/seaweedfs/s3.json과 같아야 한다
+storage:
+  type: s3
+  s3:
+    endpoint: ${S3_ENDPOINT:http://localhost:18333}       # 서버가 업로드·삭제할 때 쓰는 주소
+    public-url: ${S3_PUBLIC_URL:http://localhost:18333}   # 브라우저가 이미지를 볼 때 쓰는 주소
+    bucket: ${S3_BUCKET:auction-images}
+    access-key: ${S3_ACCESS_KEY:auction}
+    secret-key: ${S3_SECRET_KEY:auction-secret}
+    region: us-east-1                                     # SeaweedFS는 안 보지만 SDK가 요구한다
 
 springdoc:
   swagger-ui:
