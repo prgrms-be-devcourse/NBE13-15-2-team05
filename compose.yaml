@@ -17,7 +17,7 @@ services:
     ports:
       - "16379:6379"
   seaweedfs:
-    image: chrislusf/seaweedfs:latest   # 팀에서 쓸 버전을 Docker Hub에서 확인해 태그 고정 권장
+    image: chrislusf/seaweedfs:4.56   # chrislusf/seaweedfs:latest -> chrislusf/seaweedfs:4.56 버전 고정
     command: >
       server -dir=/data -ip.bind=0.0.0.0
       -s3 -s3.config=/etc/seaweedfs/s3.json
