@@ -290,6 +290,11 @@ public class AuctionService {
         }
     }
 
+    /** 탈퇴 판단용(R-74). 판매 중(ACTIVE)인 경매가 있으면 true */
+    public boolean hasActiveAuctionAsSeller(Long userId) {
+        return auctionRepository.existsBySellerIdAndStatus(userId, AuctionStatus.ACTIVE);
+    }
+
     // 경매 기간 검증
     private void validatePeriod(int durationDays) {
         if (durationDays < MIN_DURATION_DAYS || durationDays > MAX_DURATION_DAYS) {

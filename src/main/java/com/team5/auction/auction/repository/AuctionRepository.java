@@ -128,4 +128,6 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 	List<Long> findIdsByStatusAndEndAtNotAfter(
 			@Param("status") AuctionStatus status,
 			@Param("now") LocalDateTime now);
+	/** ID의 유저가 판매자인 경매의 status가 매개변수 status와 같은게 있다면 true 없다면 false**/
+	boolean existsBySellerIdAndStatus(Long sellerId, AuctionStatus status);
 }
