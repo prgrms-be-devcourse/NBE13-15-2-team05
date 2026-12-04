@@ -16,3 +16,17 @@ services:
     container_name: auction-redis
     ports:
       - "16379:6379"
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest   # 팀에서 쓸 버전을 Docker Hub에서 확인해 태그 고정 권장
+    command: >
+      server -dir=/data -ip.bind=0.0.0.0
+      -s3 -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - '18333:8333'   # S3 API
+      - '18888:8888'   # filer 웹 UI (파일 들어갔는지 브라우저로 확인용)
+    volumes:
+      - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - seaweedfs-data:/data
+
+volumes:
+  seaweedfs-data:

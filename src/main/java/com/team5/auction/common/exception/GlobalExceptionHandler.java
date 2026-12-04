@@ -17,9 +17,11 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import com.team5.auction.common.response.ApiResponse;
+import com.team5.auction.image.exception.ImageErrorCode;
 
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Path;
@@ -88,6 +90,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception e) {
 		log.error("Unexpected error", e);
 		ErrorCode code = CommonErrorCode.INTERNAL_ERROR;
+		return error(code.status()).body(ApiResponse.fail(code));
+	}
+
+	/**
+	 * 업로드 한도(spring.servlet.multipart.max-file-size, max-request-size) 초과.
+	 * 컨트롤러에 들어오기 전에 나므로 서비스의 크기 검사에 닿지 않는다. 부모는 413으로 응답하지만
+	 * 계약서(9.6)대로 서비스 검사와 같은 IMAGE_TOO_LARGE(400)로 맞춘다.
+	 */
+	@Override
+	protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
+		MaxUploadSizeExceededException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+
+		ErrorCode code = ImageErrorCode.IMAGE_TOO_LARGE;
 		return error(code.status()).body(ApiResponse.fail(code));
 	}
 
