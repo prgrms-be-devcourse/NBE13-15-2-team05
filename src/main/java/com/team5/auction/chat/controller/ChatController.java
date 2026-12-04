@@ -42,7 +42,7 @@ public class ChatController {
             @RequestParam(required = false) Long before,
             @RequestParam(defaultValue = "30") int size
     ) {
-        return ApiResponse.ok(chatService.getMessages(user.id(), id, before, size));
+        return ApiResponse.ok(chatService.getMessages(user.id(), user.role(), id, before, size));
     }
 
     @Operation(summary = "채팅 메시지 보내기", description = "거래 당사자만 전송 가능. 확정·취소된 거래는 전송 불가, 빈 메시지·1,000자 초과 불가. (R-121~R-123)")

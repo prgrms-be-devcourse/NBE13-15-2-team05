@@ -4,6 +4,7 @@ package com.team5.auction.chat.service;
 import com.team5.auction.chat.dto.ChatRoomResponse;
 import com.team5.auction.chat.dto.ChatMessageListResponse;
 import com.team5.auction.chat.dto.ChatMessageResponse;
+import com.team5.auction.user.domain.Role;
 
 import java.util.List;
 
@@ -20,7 +21,7 @@ public interface ChatService {
      * 메시지 목록을 before보다 이전 것부터 size개 불러온다. before가 null이면 최신부터 (R-125)
      * 거래 당사자와 운영자만 읽을 수 있다 (R-121)
      */
-    ChatMessageListResponse getMessages(Long userId, Long tradeId, Long before, int size);
+    ChatMessageListResponse getMessages(Long userId, Role role, Long tradeId, Long before, int size);
 
     /**
      * 메시지를 보낸다. 거래 당사자만, 거래가 PAID·SHIPPED일 때만 보낼 수 있다 (R-121, R-122)

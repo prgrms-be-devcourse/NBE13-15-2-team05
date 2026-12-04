@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
 
@@ -15,4 +16,6 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
     default List<ChatRoom> findAllByParticipant(Long userId) {
         return findByTrade_Buyer_IdOrTrade_Seller_IdOrderByIdDesc(userId, userId);
     }
+
+    Optional<ChatRoom> findByTrade_Id(Long tradeId);
 }
