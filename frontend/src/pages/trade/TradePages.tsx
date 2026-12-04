@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Check, CircleAlert, MapPin, Phone, Receipt, ShieldAlert, Truck } from 'lucide-react'
+import { ArrowLeft, Check, CircleAlert, MapPin, MessagesSquare, Phone, Receipt, ShieldAlert, Truck } from 'lucide-react'
 import { toast } from 'sonner'
 import { meQueryKey, useAuth } from '@/auth/AuthProvider'
 import { FullPageSpinner } from '@/auth/guards'
@@ -219,6 +219,10 @@ export function TradeDetailPage() {
           <a href={`tel:${t.counterpart.phone}`} className="num text-sm text-accent hover:underline">
             {t.counterpart.phone}
           </a>
+          <LinkButton to={`/chats/${t.tradeId}`} variant="outline" size="md" className="mt-3 w-full">
+            <MessagesSquare className="size-4" aria-hidden />
+            {t.status === 'PAID' || t.status === 'SHIPPED' ? '채팅하기' : '대화 기록 보기'}
+          </LinkButton>
         </Card>
         <Card className="p-5">
           <h2 className="flex items-center gap-1.5 text-sm font-bold">

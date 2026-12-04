@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Gavel,
   LogOut,
+  MessagesSquare,
   Moon,
   Package,
   Plus,
@@ -16,6 +17,8 @@ import {
 import { useAuth } from '@/auth/AuthProvider'
 import { Button } from '@/components/ui/button'
 import { NotificationBell } from '@/features/notifications/NotificationBell'
+import { UserStream } from '@/features/stream/UserStream'
+import { useChatRooms } from '@/features/chat/useChatRooms'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/cn'
 import { points } from '@/lib/format'
@@ -27,6 +30,7 @@ export function AppLayout() {
         본문으로 건너뛰기
       </a>
       <Header />
+      <UserStream />
       <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
         <Outlet />
       </main>
@@ -55,6 +59,7 @@ function Header() {
           <TopLink to="/">둘러보기</TopLink>
           {isLoggedIn && <TopLink to="/me/bids">내 입찰</TopLink>}
           {isLoggedIn && <TopLink to="/trades">거래</TopLink>}
+          {isLoggedIn && <ChatLink />}
         </nav>
 
         <div className="ml-auto flex items-center gap-1.5">
@@ -97,16 +102,32 @@ function Header() {
   )
 }
 
-function TopLink({ to, children }: { to: string; children: string }) {
+/** 안 읽은 메시지 수를 함께 보여주는 채팅 메뉴. 새 메시지는 UserStream이 목록을 새로 받아 반영한다 */
+function ChatLink() {
+  const rooms = useChatRooms()
+  const unread = rooms.data?.reduce((sum, r) => sum + r.unreadCount, 0) ?? 0
+  return (
+    <TopLink to="/chats" badge={unread}>
+      채팅
+    </TopLink>
+  )
+}
+
+function TopLink({ to, children, badge = 0 }: { to: string; children: string; badge?: number }) {
   return (
     <NavLink
       to={to}
       end={to === '/'}
       className={({ isActive }) =>
-        cn('rounded-lg px-3 py-2 text-sm font-medium transition-colors', isActive ? 'text-ink' : 'text-ink-muted hover:text-ink')
+        cn('inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors', isActive ? 'text-ink' : 'text-ink-muted hover:text-ink')
       }
     >
       {children}
+      {badge > 0 && (
+        <span className="num grid min-w-4.5 place-items-center rounded-full bg-accent px-1 text-[10px] leading-4.5 font-bold text-white" aria-label={`안 읽은 메시지 ${badge}개`}>
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
     </NavLink>
   )
 }
@@ -170,6 +191,7 @@ function UserMenu() {
     { to: '/me/bids', label: '내 입찰', icon: Gavel },
     { to: '/me/auctions', label: '내 경매', icon: Package },
     { to: '/trades', label: '거래', icon: Receipt },
+    { to: '/chats', label: '채팅', icon: MessagesSquare },
   ]
 
   return (

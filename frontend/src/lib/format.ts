@@ -1,5 +1,7 @@
 // 서버 시각은 오프셋 없는 한국 시간(LocalDateTime)이다. 브라우저 시간대와 상관없이 KST로 해석한다
 export function parseServerDate(value: string): Date {
+  // 날짜만 온 값(LocalDate, 예: 통계의 2026-12-05)은 그날 0시로 본다
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return new Date(`${value}T00:00:00+09:00`)
   return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : `${value}+09:00`)
 }
 

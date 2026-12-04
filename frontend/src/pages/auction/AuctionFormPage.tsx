@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, ImagePlus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { FullPageSpinner } from '@/auth/guards'
 import { Button } from '@/components/ui/button'
@@ -9,6 +8,8 @@ import { Select } from '@/components/ui/select'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Card, PageHeader } from '@/components/ui/misc'
 import { AuctionCard } from '@/features/auctions/AuctionCard'
+import { findParentOf, useCategoryTree } from '@/features/categories/useCategories'
+import { ImageUploader, MAX_IMAGES } from '@/features/images/ImageUploader'
 import { ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { endpoints } from '@/lib/endpoints'
@@ -17,20 +18,17 @@ import { estimateFee, num, parseAmount, won } from '@/lib/format'
 const DURATIONS = [1, 3, 5, 7, 14]
 type Errors = Partial<Record<'categoryId' | 'title' | 'description' | 'startPrice' | 'buyNowPrice' | 'imageUrls' | 'durationDays', string>>
 
-const SAMPLE_IMAGES = [
-  'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=1200',
-  'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=1200',
-]
-
 export function AuctionFormPage() {
   const { id } = useParams()
   const editId = id ? Number(id) : null
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
-  const categories = useQuery({ queryKey: ['categories'], queryFn: endpoints.categories.list, staleTime: 5 * 60_000 })
+  const categories = useCategoryTree()
   const existing = useQuery({ queryKey: ['auction', editId], queryFn: () => endpoints.auctions.get(editId!), enabled: editId !== null })
 
+  /** 대분류는 소분류를 고르기 위한 단계일 뿐, 경매는 소분류에만 단다 (R-91) */
+  const [rootId, setRootId] = useState<number | null>(null)
   const [categoryId, setCategoryId] = useState<number | null>(null)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -38,7 +36,7 @@ export function AuctionFormPage() {
   const [buyNowPrice, setBuyNowPrice] = useState('')
   const [durationDays, setDurationDays] = useState(7)
   const [images, setImages] = useState<string[]>([])
-  const [imageInput, setImageInput] = useState('')
+  const [uploading, setUploading] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
 
   useEffect(() => {
@@ -52,12 +50,17 @@ export function AuctionFormPage() {
     setImages(a.imageUrls)
   }, [existing.data])
 
+  // 수정 화면: 소분류가 정해지면 그 대분류를 첫 단계에 채운다
+  useEffect(() => {
+    if (rootId === null && categoryId !== null) setRootId(findParentOf(categories.data, categoryId)?.id ?? null)
+  }, [categories.data, categoryId, rootId])
+
   const start = parseAmount(startPrice)
   const buyNow = parseAmount(buyNowPrice)
 
   const validate = (): Errors => {
     const e: Errors = {}
-    if (!categoryId) e.categoryId = '카테고리를 골라 주세요.'
+    if (!categoryId) e.categoryId = rootId ? '세부 카테고리까지 골라 주세요.' : '카테고리를 골라 주세요.'
     if (!title.trim()) e.title = '제목을 입력해 주세요.'
     else if (title.length > 100) e.title = '제목은 100자 이하예요.'
     if (!description.trim()) e.description = '상품 설명을 입력해 주세요.'
@@ -101,6 +104,9 @@ export function AuctionFormPage() {
         IMAGE_COUNT_INVALID: 'imageUrls',
         AUCTION_PERIOD_INVALID: 'durationDays',
         CATEGORY_NOT_FOUND: 'categoryId',
+        CATEGORY_NOT_LEAF: 'categoryId',
+        IMAGE_NOT_OWNER: 'imageUrls',
+        IMAGE_ALREADY_ATTACHED: 'imageUrls',
       }
       const field = map[err.code]
       if (field) setErrors({ [field]: err.message })
@@ -117,25 +123,9 @@ export function AuctionFormPage() {
       document.querySelector('[aria-invalid="true"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       return
     }
+    if (uploading) return toast.info('사진을 올리는 중이에요. 끝나면 다시 눌러 주세요')
     save.mutate()
   }
-
-  const addImage = () => {
-    const url = imageInput.trim()
-    if (!url) return
-    if (!/^https?:\/\/\S+$/.test(url)) return setErrors((e) => ({ ...e, imageUrls: 'http(s)로 시작하는 이미지 주소를 넣어 주세요.' }))
-    if (images.length >= 10) return setErrors((e) => ({ ...e, imageUrls: '사진은 10장까지예요.' }))
-    setImages((list) => [...list, url])
-    setImageInput('')
-    setErrors((e) => ({ ...e, imageUrls: undefined }))
-  }
-
-  const move = (i: number, d: -1 | 1) =>
-    setImages((list) => {
-      const next = [...list]
-      ;[next[i], next[i + d]] = [next[i + d], next[i]]
-      return next
-    })
 
   if (editId && existing.isPending) return <FullPageSpinner />
   if (editId && existing.data && (!existing.data.mine || existing.data.bidCount > 0 || existing.data.status !== 'ACTIVE')) {
@@ -143,7 +133,8 @@ export function AuctionFormPage() {
   }
 
   const fee = start ? estimateFee(start) : 0
-  const categoryName = categories.data?.find((c) => c.id === categoryId)?.name ?? '카테고리'
+  const root = categories.data?.find((c) => c.id === rootId)
+  const categoryName = root?.children.find((c) => c.id === categoryId)?.name ?? '카테고리'
 
   return (
     <div>
@@ -152,21 +143,37 @@ export function AuctionFormPage() {
         <div className="space-y-6">
           <Card className="space-y-5 p-5 sm:p-6">
             <h2 className="text-base font-bold">기본 정보</h2>
-            <Field label="카테고리" error={errors.categoryId} required>
+            <Field label="카테고리" error={errors.categoryId} hint="대분류를 고른 뒤 세부 카테고리를 골라 주세요" required>
               {(p) => (
                 <>
-                  <Select
-                    {...p}
-                    required
-                    placeholder="카테고리를 골라 주세요"
-                    value={categoryId ? String(categoryId) : ''}
-                    onChange={(e) => {
-                      setCategoryId(e.target.value ? Number(e.target.value) : null)
-                      setErrors((er) => ({ ...er, categoryId: undefined }))
-                    }}
-                    options={(categories.data ?? []).map((c) => ({ value: String(c.id), label: c.name }))}
-                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Select
+                      {...p}
+                      aria-label="대분류"
+                      placeholder="대분류"
+                      value={rootId ? String(rootId) : ''}
+                      onChange={(e) => {
+                        setRootId(e.target.value ? Number(e.target.value) : null)
+                        setCategoryId(null)
+                        setErrors((er) => ({ ...er, categoryId: undefined }))
+                      }}
+                      options={(categories.data ?? []).map((c) => ({ value: String(c.id), label: c.name }))}
+                    />
+                    <Select
+                      aria-label="세부 카테고리"
+                      invalid={p.invalid && rootId !== null}
+                      disabled={!root}
+                      placeholder={root ? '세부 카테고리' : '대분류 먼저'}
+                      value={categoryId ? String(categoryId) : ''}
+                      onChange={(e) => {
+                        setCategoryId(e.target.value ? Number(e.target.value) : null)
+                        setErrors((er) => ({ ...er, categoryId: undefined }))
+                      }}
+                      options={(root?.children ?? []).map((c) => ({ value: String(c.id), label: c.name }))}
+                    />
+                  </div>
                   {categories.data?.length === 0 && <p className="text-sm text-ink-muted">등록된 카테고리가 없어요. 운영자에게 문의해 주세요.</p>}
+                  {root && root.children.length === 0 && <p className="text-sm text-ink-muted">이 대분류에는 세부 카테고리가 아직 없어요. 다른 대분류를 골라 주세요.</p>}
                 </>
               )}
             </Field>
@@ -181,64 +188,20 @@ export function AuctionFormPage() {
           <Card className="space-y-4 p-5 sm:p-6">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">사진</h2>
-              <span className="num text-sm text-ink-muted">{images.length}/10</span>
+              <span className="num text-sm text-ink-muted">
+                {images.length}/{MAX_IMAGES}
+              </span>
             </div>
-            <p className="-mt-2 text-[13px] text-ink-muted">이미지 주소(URL)를 붙여 넣어 주세요. 첫 번째 사진이 대표 사진이에요.</p>
-            <div className="flex gap-2">
-              <Input
-                placeholder="https://..."
-                value={imageInput}
-                onChange={(e) => setImageInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    addImage()
-                  }
-                }}
-                invalid={Boolean(errors.imageUrls)}
-                aria-label="이미지 주소"
-              />
-              <Button onClick={addImage} variant="outline" className="h-11">
-                <ImagePlus className="size-4" aria-hidden />
-                추가
-              </Button>
-            </div>
-            {errors.imageUrls && (
-              <p role="alert" className="text-[13px] text-danger">
-                {errors.imageUrls}
-              </p>
-            )}
-            {images.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => setImages(SAMPLE_IMAGES)}
-                className="w-full rounded-xl border border-dashed border-line-strong py-8 text-sm text-ink-muted hover:bg-subtle"
-              >
-                시연용 예시 사진 넣기
-              </button>
-            ) : (
-              <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-                {images.map((src, i) => (
-                  <li key={src + i} className="group relative overflow-hidden rounded-xl border border-line">
-                    <img src={src} alt={`사진 ${i + 1}`} className="aspect-square w-full object-cover" />
-                    {i === 0 && <span className="absolute top-1.5 left-1.5 rounded bg-ink/80 px-1.5 py-0.5 text-[10px] font-semibold text-surface">대표</span>}
-                    <div className="absolute inset-x-0 bottom-0 flex justify-between bg-gradient-to-t from-black/60 p-1.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                      <span className="flex gap-1">
-                        <IconBtn label="앞으로" disabled={i === 0} onClick={() => move(i, -1)}>
-                          <ArrowUp className="size-3.5 -rotate-90" />
-                        </IconBtn>
-                        <IconBtn label="뒤로" disabled={i === images.length - 1} onClick={() => move(i, 1)}>
-                          <ArrowDown className="size-3.5 -rotate-90" />
-                        </IconBtn>
-                      </span>
-                      <IconBtn label="삭제" onClick={() => setImages((l) => l.filter((_, j) => j !== i))}>
-                        <X className="size-3.5" />
-                      </IconBtn>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <p className="-mt-2 text-[13px] text-ink-muted">JPG, PNG, WEBP · 장당 5MB까지예요. 첫 번째 사진이 대표 사진이에요.</p>
+            <ImageUploader
+              images={images}
+              onChange={(next) => {
+                setImages(next)
+                setErrors((e) => ({ ...e, imageUrls: undefined }))
+              }}
+              onUploadingChange={setUploading}
+              error={errors.imageUrls}
+            />
           </Card>
 
           <Card className="space-y-5 p-5 sm:p-6">
@@ -316,8 +279,8 @@ export function AuctionFormPage() {
               <p className="mt-2 text-xs text-ink-muted">구매자가 구매확정하면 포인트로 정산돼요.</p>
             </Card>
           ) : null}
-          <Button type="submit" variant="primary" size="lg" className="mt-4 w-full" loading={save.isPending}>
-            {editId ? '수정 내용 저장' : '경매 시작하기'}
+          <Button type="submit" variant="primary" size="lg" className="mt-4 w-full" loading={save.isPending} disabled={uploading}>
+            {uploading ? '사진 올리는 중…' : editId ? '수정 내용 저장' : '경매 시작하기'}
           </Button>
         </aside>
       </form>
@@ -340,13 +303,5 @@ function MoneyInput({ value, onChange, ...rest }: { value: string; onChange: (v:
       />
       <span className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-sm text-ink-muted">원</span>
     </div>
-  )
-}
-
-function IconBtn({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
-  return (
-    <button type="button" aria-label={label} onClick={onClick} disabled={disabled} className="grid size-6 place-items-center rounded-md bg-white/90 text-ink disabled:opacity-30">
-      {children}
-    </button>
   )
 }

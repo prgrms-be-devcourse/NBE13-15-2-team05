@@ -53,8 +53,9 @@ export function BidPanel({ auction: a, iAmHighest, flashKey, extended }: Props) 
   const needed = willBuyNow ? a.buyNowPrice! : (amount ?? 0)
   const shortOfPoints = me ? needed > me.availableBalance : false
 
-  const afterSuccess = (boughtNow: boolean, tradeId: number | null, isExtended: boolean) => {
+  const afterSuccess = (boughtNow: boolean, tradeId: number | null, isExtended: boolean, highest: boolean) => {
     queryClient.invalidateQueries({ queryKey: ['auction', a.id] })
+    queryClient.invalidateQueries({ queryKey: ['auto-bid', a.id] })
     queryClient.invalidateQueries({ queryKey: meQueryKey })
     queryClient.invalidateQueries({ queryKey: ['auctions'] })
     if (boughtNow) {
@@ -62,6 +63,8 @@ export function BidPanel({ auction: a, iAmHighest, flashKey, extended }: Props) 
       if (tradeId) navigate(`/trades/${tradeId}`)
       return
     }
+    // 상대 자동입찰에 바로 밀리면 알림 없이 응답으로만 알 수 있다 (R-112)
+    if (!highest) return toast.warning('입찰했지만 다른 사람의 자동입찰이 더 높아 바로 밀렸어요. 다시 입찰해 보세요')
     toast.success(isExtended ? '입찰했어요. 마감이 60분 늘어났어요' : '입찰했어요. 지금 최고 입찰자예요')
   }
 
@@ -84,13 +87,13 @@ export function BidPanel({ auction: a, iAmHighest, flashKey, extended }: Props) 
 
   const bid = useMutation({
     mutationFn: (value: number) => endpoints.bids.place(a.id, value),
-    onSuccess: (res) => afterSuccess(res.boughtNow, res.tradeId, res.extended),
+    onSuccess: (res) => afterSuccess(res.boughtNow, res.tradeId, res.extended, res.highest),
     onError: handleError,
   })
 
   const buyNow = useMutation({
     mutationFn: () => endpoints.bids.buyNow(a.id),
-    onSuccess: (res) => afterSuccess(true, res.tradeId, false),
+    onSuccess: (res) => afterSuccess(true, res.tradeId, false, true),
     onError: handleError,
   })
 

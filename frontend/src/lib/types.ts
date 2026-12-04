@@ -37,6 +37,7 @@ export type NotificationType =
   | 'SHIPPED'
   | 'CONFIRM_SOON'
   | 'TRADE_CANCELED'
+  | 'AUTO_BID_FAILED'
 export type BalanceHistoryType = 'CHARGE' | 'BID_LOCK' | 'BID_UNLOCK' | 'PURCHASE' | 'REFUND' | 'SETTLE'
 
 // ---- 회원 ----
@@ -70,8 +71,9 @@ export type PatchMeRequest = {
   clearAddress?: boolean
 }
 
-// ---- 카테고리 ----
+// ---- 카테고리 (대분류 → 소분류 2단계, R-90) ----
 export type Category = { id: number; name: string }
+export type CategoryNode = Category & { children: Category[] }
 
 // ---- 경매 ----
 export type AuctionListItem = {
@@ -138,7 +140,21 @@ export type BidResult = {
   extended: boolean
   boughtNow: boolean
   tradeId: number | null
+  /** 입찰 처리(자동입찰 포함)가 끝난 뒤에도 내가 최고 입찰자인지. 상대 자동입찰에 바로 밀리면 false (R-112) */
+  highest: boolean
 }
+
+// ---- 자동입찰 (R-100 ~ R-113) ----
+export type AutoBidStatus = 'ACTIVE' | 'EXHAUSTED' | 'FAILED' | 'CANCELED' | 'ENDED'
+
+export type AutoBid = {
+  maxAmount: number
+  status: AutoBidStatus
+  createdAt: string
+}
+
+/** 걸 때 바로 한 번 입찰했으면 bid가 있다 (R-103) */
+export type AutoBidRegisterResult = AutoBid & { bid: BidResult | null }
 
 export type MyBid = {
   bidId: number
@@ -155,6 +171,8 @@ export type AdminBid = {
   bidId: number
   amount: number
   bidAt: string
+  /** 자동입찰이 대신 한 입찰인지 (R-106) */
+  auto: boolean
   bidder: { id: number; nickname: string; email: string }
 }
 
@@ -206,4 +224,57 @@ export type Notification = {
   refId: number | null
   read: boolean
   createdAt: string
+}
+
+// ---- 채팅 (R-120 ~ R-126) ----
+export type ChatRoom = {
+  tradeId: number
+  auctionTitle: string
+  counterpartNickname: string
+  lastMessage: string | null
+  lastMessageAt: string | null
+  unreadCount: number
+  /** 거래가 PAID·SHIPPED일 때만 보낼 수 있다 (R-122) */
+  writable: boolean
+}
+
+export type ChatMessage = {
+  id: number
+  senderId: number
+  mine: boolean
+  content: string
+  sentAt: string
+}
+
+/** 오래된 순. hasMore면 더 이전 메시지가 있다 */
+export type ChatMessagePage = { messages: ChatMessage[]; hasMore: boolean }
+
+// ---- 이미지 ----
+export type ImageUpload = { url: string }
+
+// ---- 운영자 ----
+export type AdminAuctionListItem = AuctionListItem & {
+  sellerNickname: string
+  buyerNickname: string | null
+}
+
+export type AdminTradeListItem = {
+  tradeId: number
+  auctionId: number
+  auctionTitle: string
+  buyerNickname: string
+  sellerNickname: string
+  price: number
+  status: TradeStatus
+  tradedAt: string
+}
+
+export type DailyStats = { date: string; tradeCount: number; tradeAmount: number; feeRevenue: number }
+
+export type AdminStats = {
+  tradeCount: number
+  tradeAmount: number
+  feeRevenue: number
+  canceledCount: number
+  daily: DailyStats[]
 }

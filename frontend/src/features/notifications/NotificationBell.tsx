@@ -1,19 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, BellOff } from 'lucide-react'
-import { toast } from 'sonner'
-import { useAuth, meQueryKey } from '@/auth/AuthProvider'
+import { Bell, BellOff, CheckCheck } from 'lucide-react'
+import { useAuth } from '@/auth/AuthProvider'
+import { notificationsKey } from '@/features/stream/UserStream'
 import { cn } from '@/lib/cn'
 import { endpoints } from '@/lib/endpoints'
 import { relativeTime } from '@/lib/format'
-import { subscribeSse } from '@/lib/sse'
 import type { Notification } from '@/lib/types'
 import { notificationLink, notificationMeta, toneClass } from './notificationMeta'
 
-export const notificationsKey = ['notifications'] as const
+export { notificationsKey }
 
-/** 헤더의 알림 종. 실시간 알림(SSE)이 오면 토스트를 띄우고 목록과 잔액을 새로 불러온다 */
+/** 헤더의 알림 종. 실시간 수신은 UserStream이 하고, 여기서는 최근 알림을 보여준다 */
 export function NotificationBell() {
   const { isLoggedIn } = useAuth()
   const queryClient = useQueryClient()
@@ -29,26 +28,6 @@ export function NotificationBell() {
   })
   const items = data?.content ?? []
   const unread = items.filter((n) => !n.read).length
-
-  useEffect(() => {
-    if (!isLoggedIn) return
-    return subscribeSse(
-      '/api/notifications/stream',
-      {
-        notification: (raw) => {
-          const n = raw as Notification
-          queryClient.invalidateQueries({ queryKey: notificationsKey })
-          // 낙찰·정산·환불 같은 알림은 잔액이 바뀌므로 내 정보도 새로 받는다
-          queryClient.invalidateQueries({ queryKey: meQueryKey })
-          const link = notificationLink(n)
-          toast(n.message, {
-            action: link ? { label: '보기', onClick: () => navigate(link) } : undefined,
-          })
-        },
-      },
-      { auth: true },
-    )
-  }, [isLoggedIn, queryClient, navigate])
 
   useEffect(() => setOpen(false), [location.pathname])
 
@@ -66,6 +45,10 @@ export function NotificationBell() {
 
   const markRead = useMutation({
     mutationFn: (id: number) => endpoints.notifications.read(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: notificationsKey }),
+  })
+  const readAll = useMutation({
+    mutationFn: endpoints.notifications.readAll,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: notificationsKey }),
   })
 
@@ -97,9 +80,22 @@ export function NotificationBell() {
         <div className="absolute right-0 mt-2 w-[min(22rem,calc(100vw-2rem))] animate-slide-in overflow-hidden rounded-xl border border-line bg-surface shadow-pop">
           <div className="flex items-center justify-between px-4 py-3">
             <p className="text-sm font-semibold">알림</p>
-            <Link to="/notifications" className="text-xs font-medium text-accent hover:underline">
-              전체 보기
-            </Link>
+            <div className="flex items-center gap-3">
+              {unread > 0 && (
+                <button
+                  type="button"
+                  onClick={() => readAll.mutate()}
+                  disabled={readAll.isPending}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink"
+                >
+                  <CheckCheck className="size-3.5" aria-hidden />
+                  모두 읽음
+                </button>
+              )}
+              <Link to="/notifications" className="text-xs font-medium text-accent hover:underline">
+                전체 보기
+              </Link>
+            </div>
           </div>
           <div className="max-h-[60vh] overflow-y-auto border-t border-line">
             {items.length === 0 ? (
@@ -123,14 +119,14 @@ export function NotificationBell() {
   )
 }
 
-export function NotificationRow({ n, onClick }: { n: Notification; onClick: () => void }) {
+export function NotificationRow({ n, onClick, className }: { n: Notification; onClick: () => void; className?: string }) {
   const meta = notificationMeta[n.type]
   const Icon = meta.icon
   return (
     <button
       type="button"
       onClick={onClick}
-      className={cn('flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-subtle', !n.read && 'bg-accent-soft/40')}
+      className={cn('flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-subtle', !n.read && 'bg-accent-soft/40', className)}
     >
       <span className={cn('mt-0.5 grid size-8 shrink-0 place-items-center rounded-full', toneClass[meta.tone])}>
         <Icon className="size-4" aria-hidden />
