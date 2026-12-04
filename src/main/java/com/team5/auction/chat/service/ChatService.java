@@ -31,4 +31,7 @@ public interface ChatService {
 
     /** lastMessageId까지 읽은 것으로 저장한다. 더 앞의 id로는 되돌리지 않는다 (R-124) */
     void markAsRead(Long userId, Long tradeId, Long lastMessageId);
+
+    /** 거래의 채팅방이 없으면 만든다. 거래 생성 이벤트에서 부른다 (계약서 9.7) */
+    void createRoom(Long tradeId);
 }
