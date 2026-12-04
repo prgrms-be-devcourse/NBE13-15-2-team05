@@ -11,10 +11,13 @@ import com.team5.auction.common.security.LoginUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.testcontainers.shaded.org.checkerframework.checker.units.qual.min;
 
 import java.util.List;
 
@@ -40,7 +43,7 @@ public class ChatController {
             @AuthenticationPrincipal LoginUser user,
             @PathVariable Long id,
             @RequestParam(required = false) Long before,
-            @RequestParam(defaultValue = "30") @min(1) @max(100) int size
+            @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
         return ApiResponse.ok(chatService.getMessages(user.id(), user.role(), id, before, size));
     }
