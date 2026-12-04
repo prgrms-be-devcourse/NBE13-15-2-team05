@@ -49,6 +49,16 @@ class S3ConfigTest {
 	}
 
 	@Test
+	void 버킷_초기화도_storage_type이_s3일_때만_뜬다() {
+		runner.withUserConfiguration(S3BucketInitializer.class)
+			.withPropertyValues("storage.type=s3")
+			.run(context -> assertThat(context).hasSingleBean(S3BucketInitializer.class));
+		runner.withUserConfiguration(S3BucketInitializer.class)
+			.withPropertyValues("storage.type=local")
+			.run(context -> assertThat(context).doesNotHaveBean(S3BucketInitializer.class));
+	}
+
+	@Test
 	void storage_type이_없어도_S3Client를_만들지_않는다() {
 		runner.run(context -> assertThat(context).doesNotHaveBean(S3Client.class));
 	}

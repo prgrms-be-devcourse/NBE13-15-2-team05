@@ -20,6 +20,7 @@ import org.testcontainers.utility.MountableFile;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 /**
@@ -87,6 +88,22 @@ class S3ConfigSeaweedFsTest {
 
 		assertThat(delete.statusCode()).isEqualTo(403);
 		assertThat(get.statusCode()).isEqualTo(200);
+	}
+
+	@Test
+	void 버킷이_없으면_초기화가_만들고_다시_돌려도_문제없다() {
+		String bucket = "init-check";
+		StorageProperties properties = new StorageProperties("s3",
+			new StorageProperties.S3(baseUrl, baseUrl, bucket, "auction", "auction-secret", "us-east-1"));
+		S3BucketInitializer initializer = new S3BucketInitializer(s3Client, properties);
+		// 초기화는 이 예외로 "버킷 없음"을 판단한다. SeaweedFS에서도 SDK가 404를 이 타입으로 바꿔 주는지 확인
+		assertThatThrownBy(() -> s3Client.headBucket(b -> b.bucket(bucket)))
+			.isInstanceOf(NoSuchBucketException.class);
+
+		initializer.run(null);
+		initializer.run(null);  // 이미 있을 때(앱 재시작) 다시 돌아도 된다
+
+		assertThatCode(() -> s3Client.headBucket(b -> b.bucket(bucket))).doesNotThrowAnyException();
 	}
 
 	private void put(String key, String content, String contentType) {
