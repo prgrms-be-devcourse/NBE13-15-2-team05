@@ -9,8 +9,10 @@ import { EmptyState } from '@/components/ui/misc'
 import { LoadMore } from '@/components/ui/list'
 import { Select } from '@/components/ui/select'
 import { AuctionCard, AuctionCardSkeleton } from '@/features/auctions/AuctionCard'
-import { categoryFilterOptions, useCategoryTree } from '@/features/categories/useCategories'
+import { useCategoryTree } from '@/features/categories/useCategories'
+import { cn } from '@/lib/cn'
 import { endpoints } from '@/lib/endpoints'
+import type { CategoryNode } from '@/lib/types'
 
 const SORTS = [
   { value: 'endAt,asc', label: '마감 임박순' },
@@ -32,11 +34,12 @@ export function HomePage() {
   const sort = (SORTS.find((s) => s.value === params.get('sort'))?.value ?? 'endAt,asc') as Sort
   const keyword = params.get('q') ?? ''
 
-  const update = (key: string, value: string | undefined) => {
+  // 검색어·카테고리는 기록을 남겨 뒤로가기로 이전 목록에 돌아갈 수 있게 한다. 정렬은 기록을 남기지 않는다
+  const update = (key: string, value: string | undefined, { push = false } = {}) => {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
     else next.delete(key)
-    setParams(next, { replace: true })
+    setParams(next, { replace: !push })
   }
 
   const categories = useCategoryTree()
@@ -78,24 +81,17 @@ export function HomePage() {
 
       <div className="sticky top-16 z-20 -mx-4 mb-5 border-b border-line bg-canvas/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
-          <SearchBox value={keyword} onSubmit={(q) => update('q', q || undefined)} />
-          <Select
-            size="sm"
-            aria-label="카테고리"
-            className="min-w-0 flex-1 sm:w-48 sm:flex-none"
-            value={categoryId ? String(categoryId) : ''}
-            onChange={(e) => update('category', e.target.value || undefined)}
-            options={[{ value: '', label: '전체 카테고리' }, ...categoryFilterOptions(categories.data)]}
-          />
+          <SearchBox value={keyword} onSubmit={(q) => q !== keyword && update('q', q || undefined, { push: true })} />
           <Select
             size="sm"
             aria-label="정렬"
-            className="min-w-0 flex-1 sm:w-40 sm:flex-none"
+            className="ml-auto w-full sm:w-40"
             value={sort}
             onChange={(e) => update('sort', e.target.value === 'endAt,asc' ? undefined : e.target.value)}
             options={[...SORTS]}
           />
         </div>
+        <CategoryBar tree={categories.data} selectedId={categoryId} onSelect={(id) => update('category', id ? String(id) : undefined, { push: true })} />
       </div>
 
       <div className="mb-4 flex items-center justify-between">
@@ -103,6 +99,14 @@ export function HomePage() {
           {keyword ? (
             <>
               ‘<b className="text-ink">{keyword}</b>’ 검색 결과 <b className="num text-ink">{total ?? '-'}</b>개
+              <button
+                type="button"
+                onClick={() => update('q', undefined, { push: true })}
+                className="ml-2 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-accent-ink hover:bg-accent-soft"
+              >
+                <X className="size-3" aria-hidden />
+                검색 지우기
+              </button>
             </>
           ) : (
             <>
@@ -135,7 +139,7 @@ export function HomePage() {
           description={keyword ? '다른 검색어로 찾거나 카테고리를 바꿔 보세요.' : '첫 경매를 등록하고 입찰을 받아 보세요.'}
           action={
             keyword || categoryId ? (
-              <Button variant="primary" onClick={() => setParams({}, { replace: true })}>
+              <Button variant="primary" onClick={() => setParams({})}>
                 전체 경매 보기
               </Button>
             ) : (
@@ -215,5 +219,72 @@ function SearchBox({ value, onSubmit }: { value: string; onSubmit: (q: string) =
         </p>
       )}
     </form>
+  )
+}
+
+/**
+ * 카테고리 메뉴바. 첫 줄은 대분류, 대분류를 고르면 둘째 줄에 세부 카테고리가 열린다.
+ * 대분류만 고르면 그 아래 세부 카테고리 경매까지 함께 보인다 (R-92)
+ */
+function CategoryBar({ tree, selectedId, onSelect }: { tree: CategoryNode[] | undefined; selectedId: number | undefined; onSelect: (id: number | undefined) => void }) {
+  if (!tree || tree.length === 0) return null
+  const root = tree.find((r) => r.id === selectedId || r.children.some((c) => c.id === selectedId))
+  return (
+    <nav aria-label="카테고리" className="mt-3 space-y-2">
+      <div className="scrollbar-none -mx-1 flex gap-1.5 overflow-x-auto px-1">
+        <Chip active={!root} onClick={() => onSelect(undefined)}>
+          전체
+        </Chip>
+        {tree.map((r) => (
+          <Chip key={r.id} active={root?.id === r.id} onClick={() => onSelect(r.id)}>
+            {r.name}
+          </Chip>
+        ))}
+      </div>
+      {root && root.children.length > 0 && (
+        <div className="scrollbar-none -mx-1 flex gap-1 overflow-x-auto px-1" aria-label={`${root.name} 세부 카테고리`}>
+          <SubChip active={selectedId === root.id} onClick={() => onSelect(root.id)}>
+            {root.name} 전체
+          </SubChip>
+          {root.children.map((c) => (
+            <SubChip key={c.id} active={selectedId === c.id} onClick={() => onSelect(c.id)}>
+              {c.name}
+            </SubChip>
+          ))}
+        </div>
+      )}
+    </nav>
+  )
+}
+
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        'h-8 shrink-0 rounded-full border px-3.5 text-[13px] font-medium whitespace-nowrap transition-colors',
+        active ? 'border-accent bg-accent text-white' : 'border-line-strong bg-surface text-ink-soft hover:border-ink-muted hover:text-ink',
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+function SubChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        'h-7 shrink-0 rounded-lg px-2.5 text-[13px] whitespace-nowrap transition-colors',
+        active ? 'bg-accent-soft font-semibold text-accent-ink' : 'text-ink-muted hover:bg-subtle hover:text-ink',
+      )}
+    >
+      {children}
+    </button>
   )
 }
