@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Check, CornerDownRight, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { Bot, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CornerDownRight, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { meQueryKey } from '@/auth/AuthProvider'
 import { Button } from '@/components/ui/button'
@@ -551,6 +551,17 @@ function CategoryAdmin() {
   const confirm = useConfirm()
   const tree = useCategoryTree()
   const refresh = () => queryClient.invalidateQueries({ queryKey: categoriesKey })
+  // 대분류마다 접고 펼친다. 처음엔 모두 접어 두어 카테고리가 많아도 한눈에 보이게 한다
+  const [open, setOpen] = useState<Set<number>>(new Set())
+  const toggle = (id: number, next?: boolean) =>
+    setOpen((prev) => {
+      const s = new Set(prev)
+      if (next ?? !s.has(id)) s.add(id)
+      else s.delete(id)
+      return s
+    })
+  const roots = tree.data ?? []
+  const allOpen = roots.length > 0 && roots.every((r) => open.has(r.id))
 
   const remove = useMutation({
     mutationFn: (id: number) => endpoints.categories.remove(id),
@@ -575,29 +586,80 @@ function CategoryAdmin() {
       ) : tree.data?.length === 0 ? (
         <p className="mt-5 rounded-xl border border-line px-4 py-8 text-center text-sm text-ink-muted">카테고리가 없어요. 대분류부터 만들어 주세요.</p>
       ) : (
-        <ul className="mt-5 space-y-3">
-          {tree.data?.map((root) => (
-            <RootCategory key={root.id} root={root} onDelete={onDelete} onSaved={refresh} />
-          ))}
-        </ul>
+        <>
+          <div className="mt-5 mb-2 flex items-center justify-between">
+            <p className="num text-xs text-ink-muted">
+              대분류 {roots.length}개 · 세부 {roots.reduce((n, r) => n + r.children.length, 0)}개
+            </p>
+            <Button size="sm" variant="ghost" onClick={() => setOpen(allOpen ? new Set() : new Set(roots.map((r) => r.id)))}>
+              {allOpen ? <ChevronsDownUp className="size-3.5" aria-hidden /> : <ChevronsUpDown className="size-3.5" aria-hidden />}
+              {allOpen ? '모두 접기' : '모두 펼치기'}
+            </Button>
+          </div>
+          <ul className="space-y-2">
+            {roots.map((root) => (
+              <RootCategory key={root.id} root={root} open={open.has(root.id)} onToggle={(next) => toggle(root.id, next)} onDelete={onDelete} onSaved={refresh} />
+            ))}
+          </ul>
+        </>
       )}
     </Card>
   )
 }
 
-function RootCategory({ root, onDelete, onSaved }: { root: CategoryNode; onDelete: (c: Category, hasChildren: boolean) => void; onSaved: () => void }) {
+function RootCategory({
+  root,
+  open,
+  onToggle,
+  onDelete,
+  onSaved,
+}: {
+  root: CategoryNode
+  open: boolean
+  onToggle: (next?: boolean) => void
+  onDelete: (c: Category, hasChildren: boolean) => void
+  onSaved: () => void
+}) {
   const [adding, setAdding] = useState(false)
+  const listId = `category-${root.id}-children`
   return (
     <li className="overflow-hidden rounded-xl border border-line">
-      <div className="bg-subtle">
-        <CategoryRow c={root} strong onDelete={() => onDelete(root, root.children.length > 0)} onSaved={onSaved}>
-          <Button size="sm" variant="ghost" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
+      <div className={cn('bg-subtle', open && 'border-b border-line')}>
+        <CategoryRow
+          c={root}
+          strong
+          onDelete={() => onDelete(root, root.children.length > 0)}
+          onSaved={onSaved}
+          leading={
+            <button
+              type="button"
+              onClick={() => onToggle()}
+              aria-expanded={open}
+              aria-controls={listId}
+              aria-label={`${root.name} ${open ? '접기' : '펼치기'}`}
+              className="-ml-1.5 grid size-7 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-surface hover:text-ink"
+            >
+              <ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} />
+            </button>
+          }
+          after={<span className="num rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-muted">{root.children.length}</span>}
+          onNameClick={() => onToggle()}
+        >
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setAdding((v) => !v)
+              onToggle(true)
+            }}
+            aria-expanded={adding}
+          >
             <Plus className="size-3.5" aria-hidden />
             세부
           </Button>
         </CategoryRow>
       </div>
-      <ul className="divide-y divide-line">
+      <ul id={listId} hidden={!open} className="divide-y divide-line">
         {root.children.map((c) => (
           <CategoryRow key={c.id} c={c} indent onDelete={() => onDelete(c, false)} onSaved={onSaved} />
         ))}
@@ -666,7 +728,27 @@ function AddCategoryForm({ label, placeholder, parentId, autoFocus, onDone, clas
   )
 }
 
-function CategoryRow({ c, strong, indent, onDelete, onSaved, children }: { c: Category; strong?: boolean; indent?: boolean; onDelete: () => void; onSaved: () => void; children?: React.ReactNode }) {
+function CategoryRow({
+  c,
+  strong,
+  indent,
+  onDelete,
+  onSaved,
+  leading,
+  after,
+  onNameClick,
+  children,
+}: {
+  c: Category
+  strong?: boolean
+  indent?: boolean
+  onDelete: () => void
+  onSaved: () => void
+  leading?: React.ReactNode
+  after?: React.ReactNode
+  onNameClick?: () => void
+  children?: React.ReactNode
+}) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(c.name)
   const update = useMutation({
@@ -682,6 +764,7 @@ function CategoryRow({ c, strong, indent, onDelete, onSaved, children }: { c: Ca
   return (
     <Tag className={cn('flex items-center gap-1.5 px-4 py-2', indent && 'pl-5')}>
       {indent && <CornerDownRight className="size-3.5 shrink-0 text-ink-muted" aria-hidden />}
+      {leading}
       {editing ? (
         <>
           <Input className="h-8 text-sm" value={value} onChange={(e) => setValue(e.target.value)} aria-label="카테고리 이름" maxLength={50} autoFocus />
@@ -694,7 +777,13 @@ function CategoryRow({ c, strong, indent, onDelete, onSaved, children }: { c: Ca
         </>
       ) : (
         <>
-          <span className={cn('flex-1 text-sm', strong ? 'font-semibold' : 'text-ink-soft')}>{c.name}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            {/* 이름을 눌러도 접고 펼친다. 키보드는 앞의 화살표 버튼으로 한다 */}
+            <span onClick={onNameClick} className={cn('truncate text-sm', strong ? 'font-semibold' : 'text-ink-soft', onNameClick && 'cursor-pointer select-none')}>
+              {c.name}
+            </span>
+            {after}
+          </span>
           {children}
           <Button size="icon" variant="ghost" aria-label={`${c.name} 이름 바꾸기`} onClick={() => setEditing(true)}>
             <Pencil className="size-4" />

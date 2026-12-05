@@ -37,16 +37,17 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
 		from Auction a
 		join a.category c
 		where a.status = :status
-		  and (:categoryId is null or c.id = :categoryId)
+		  and (:categoryId is null or c.id = :categoryId or c.parent.id = :categoryId)
 		  and (:keyword is null or a.title like concat('%', :keyword, '%'))
 		""",
 		countQuery = """
 		select count(a)
 		from Auction a
 		where a.status = :status
-		  and (:categoryId is null or a.category.id = :categoryId)
+		  and (:categoryId is null or a.category.id = :categoryId or a.category.parent.id = :categoryId)
 		  and (:keyword is null or a.title like concat('%', :keyword, '%'))
 		""")
+	/** 경매 목록. 대분류 id를 주면 그 아래 소분류 경매까지 나온다 (R-92) */
 	Page<AuctionListResponse> findAuctionList(
 		@Param("categoryId") Long categoryId,
 		@Param("status") AuctionStatus status,
