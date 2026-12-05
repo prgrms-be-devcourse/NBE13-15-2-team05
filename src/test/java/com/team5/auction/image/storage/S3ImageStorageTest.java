@@ -74,6 +74,14 @@ class S3ImageStorageTest {
 	}
 
 	@Test
+	void 저장소가_돌려준_URL만_우리_URL로_본다() {   // R-80, R-83
+		assertThat(storage.isStoredUrl(store("mine.jpg", "img"))).isTrue();
+		assertThat(storage.isStoredUrl("https://example.com/a.jpg")).isFalse();
+		assertThat(storage.isStoredUrl(baseUrl + "/other-bucket/a.jpg")).isFalse();
+		assertThat(storage.isStoredUrl(null)).isFalse();
+	}
+
+	@Test
 	void 저장한_이미지는_로그인_없이_URL로_읽을_수_있고_contentType이_유지된다() throws Exception {
 		String url = store("public-read.png", "png-bytes");
 

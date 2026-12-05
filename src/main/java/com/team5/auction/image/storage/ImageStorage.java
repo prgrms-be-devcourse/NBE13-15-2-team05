@@ -20,4 +20,7 @@ public interface ImageStorage {
 
 	/** 파일을 지운다. 이미 없는 파일이어도 예외 없이 끝난다 (R-84 정리 스케줄러가 다시 불러도 안전) */
 	void delete(String storedName);
+
+	/** 이 저장소가 돌려준 URL 모양인지 본다. 아니면 외부 URL로 보고 업로드 기록을 확인하지 않는다 (R-80, R-83) */
+	boolean isStoredUrl(String url);
 }

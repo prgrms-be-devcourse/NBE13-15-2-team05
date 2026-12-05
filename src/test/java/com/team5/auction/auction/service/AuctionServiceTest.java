@@ -41,10 +41,12 @@ import com.team5.auction.auction.repository.AuctionRepository;
 import com.team5.auction.bid.service.BidUnitPolicy;
 import com.team5.auction.category.domain.Category;
 import com.team5.auction.category.exception.CategoryErrorCode;
-import com.team5.auction.category.repository.CategoryRepository;
+import com.team5.auction.category.service.CategoryService;
 import com.team5.auction.common.config.AuctionPolicyProperties;
 import com.team5.auction.common.exception.BusinessException;
 import com.team5.auction.common.exception.ErrorCode;
+import com.team5.auction.image.exception.ImageErrorCode;
+import com.team5.auction.image.service.ImageService;
 import com.team5.auction.auction.event.AuctionFailedEvent;
 import com.team5.auction.point.service.PointService;
 import com.team5.auction.trade.domain.TradeType;
@@ -67,7 +69,7 @@ class AuctionServiceTest {
 	@Mock
 	private UserRepository userRepository;
 	@Mock
-	private CategoryRepository categoryRepository;
+	private CategoryService categoryService;
 	@Mock
 	private User seller;
 	@Mock
@@ -80,6 +82,8 @@ class AuctionServiceTest {
 	private PointService pointService;
 	@Mock
 	private TradeService tradeService;
+	@Mock
+	private ImageService imageService;
 
 	private AuctionService auctionService;
 
@@ -87,7 +91,7 @@ class AuctionServiceTest {
 	void setUp() {
 		Clock fixedClock = Clock.fixed(ZonedDateTime.of(NOW, ZONE).toInstant(), ZONE);
 		auctionService = new AuctionService(fixedClock, policy(true, 30, 60),
-			auctionRepository, userRepository, categoryRepository, bidUnitPolicy, eventPublisher, pointService, tradeService);
+			auctionRepository, userRepository, categoryService, bidUnitPolicy, eventPublisher, pointService, tradeService, imageService);
 	}
 
 	@Test
@@ -123,7 +127,7 @@ class AuctionServiceTest {
 		Auction before = auctionService.create(1L, request(7, List.of("https://example.com/a.jpg")));
 
 		AuctionService changedPolicyService = new AuctionService(Clock.system(ZONE), policy(false, 10, 5),
-			auctionRepository, userRepository, categoryRepository, bidUnitPolicy, eventPublisher, pointService, tradeService);
+			auctionRepository, userRepository, categoryService, bidUnitPolicy, eventPublisher, pointService, tradeService, imageService);
 		Auction after = changedPolicyService.create(1L, request(7, List.of("https://example.com/a.jpg")));
 
 		assertThat(before.isExtendEnabled()).isTrue();
@@ -162,10 +166,22 @@ class AuctionServiceTest {
 	@Test
 	void 카테고리가_없으면_예외가_나고_저장하지_않는다() {
 		given(userRepository.findById(1L)).willReturn(Optional.of(seller));
-		given(categoryRepository.findById(10L)).willReturn(Optional.empty());
+		given(categoryService.getLeafOrThrow(10L))
+			.willThrow(new BusinessException(CategoryErrorCode.CATEGORY_NOT_FOUND));
 
 		assertErrorCode(() -> auctionService.create(1L, request(7, List.of("https://example.com/a.jpg"))),
 			CategoryErrorCode.CATEGORY_NOT_FOUND);
+		then(auctionRepository).should(never()).save(any());
+	}
+
+	@Test
+	void 대분류로_등록하면_CATEGORY_NOT_LEAF이고_저장하지_않는다() {   // R-91
+		given(userRepository.findById(1L)).willReturn(Optional.of(seller));
+		given(categoryService.getLeafOrThrow(10L))
+			.willThrow(new BusinessException(CategoryErrorCode.CATEGORY_NOT_LEAF));
+
+		assertErrorCode(() -> auctionService.create(1L, request(7, ONE_IMAGE)),
+			CategoryErrorCode.CATEGORY_NOT_LEAF);
 		then(auctionRepository).should(never()).save(any());
 	}
 
@@ -176,7 +192,7 @@ class AuctionServiceTest {
 
 		assertErrorCode(() -> auctionService.create(1L, request(7, ONE_IMAGE)),
 			UserErrorCode.USER_WITHDRAWN);
-		then(categoryRepository).shouldHaveNoInteractions();
+		then(categoryService).shouldHaveNoInteractions();
 		then(auctionRepository).should(never()).save(any());
 	}
 
@@ -523,7 +539,7 @@ class AuctionServiceTest {
 		assertThat(response.buyNowPrice()).isEqualTo(50_000L);
 		assertThat(response.imageUrls()).containsExactly("https://example.com/a.jpg", "https://example.com/b.jpg");
 		assertThat(response.mine()).isTrue();
-		then(categoryRepository).shouldHaveNoInteractions();
+		then(categoryService).shouldHaveNoInteractions();
 	}
 
 	@Test
@@ -545,7 +561,7 @@ class AuctionServiceTest {
 		Category newCategory = mock(Category.class);
 		given(newCategory.getId()).willReturn(20L);
 		given(newCategory.getName()).willReturn("도서");
-		given(categoryRepository.findById(20L)).willReturn(Optional.of(newCategory));
+		given(categoryService.getLeafOrThrow(20L)).willReturn(newCategory);
 		given(seller.displayName()).willReturn("판매자");
 		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
 		AuctionUpdateRequest request = new AuctionUpdateRequest(20L, null, null, null, null,
@@ -555,6 +571,71 @@ class AuctionServiceTest {
 
 		assertThat(response.category()).isEqualTo(new AuctionResponse.CategoryInfo(20L, "도서"));
 		assertThat(response.imageUrls()).containsExactly("https://example.com/new.jpg");
+	}
+
+	// ---- 업로드 이미지 연결 (R-83) ----
+
+	@Test
+	void 등록하면_저장한_경매에_이미지를_붙인다() {
+		given(userRepository.findById(1L)).willReturn(Optional.of(seller));
+		given(categoryService.getLeafOrThrow(10L)).willReturn(category);
+		given(auctionRepository.save(any(Auction.class))).willAnswer(invocation -> {
+			Auction auction = invocation.getArgument(0);
+			ReflectionTestUtils.setField(auction, "id", 100L);
+			return auction;
+		});
+
+		auctionService.create(1L, request(7, ONE_IMAGE));
+
+		then(imageService).should().attachToAuction(1L, 100L, ONE_IMAGE);
+	}
+
+	@Test
+	void 등록할_이미지가_남의_것이면_IMAGE_NOT_OWNER() {
+		givenSellerAndCategoryExist();
+		willThrow(new BusinessException(ImageErrorCode.IMAGE_NOT_OWNER))
+			.given(imageService).attachToAuction(eq(1L), any(), eq(ONE_IMAGE));
+
+		assertErrorCode(() -> auctionService.create(1L, request(7, ONE_IMAGE)), ImageErrorCode.IMAGE_NOT_OWNER);
+	}
+
+	@Test
+	void 이미지를_수정하면_새_목록을_붙이고_빠진_이미지만_뗀다() {
+		editableAuctionOf(1L);   // 기존 이미지 a, b
+		givenResponseStubs();
+		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
+		List<String> newUrls = List.of("https://example.com/b.jpg", "https://example.com/c.jpg");
+
+		auctionService.update(1L, 100L, updateRequest(null, null, null, newUrls));
+
+		then(imageService).should().attachToAuction(1L, 100L, newUrls);
+		then(imageService).should().detachFromAuction(eq(100L),
+			argThat(removed -> removed.size() == 1 && removed.contains("https://example.com/a.jpg")));
+	}
+
+	@Test
+	void 이미지를_보내지_않으면_붙이거나_떼지_않는다() {
+		editableAuctionOf(1L);
+		givenResponseStubs();
+		given(bidUnitPolicy.unitFor(anyLong())).willReturn(1_000L);
+
+		auctionService.update(1L, 100L, updateRequest("아이패드", null, null, null));
+
+		then(imageService).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 수정할_이미지가_다른_경매에_붙어_있으면_IMAGE_ALREADY_ATTACHED이고_바뀌지_않는다() {
+		Auction auction = editableAuctionOf(1L);
+		List<String> newUrls = List.of("https://example.com/c.jpg");
+		willThrow(new BusinessException(ImageErrorCode.IMAGE_ALREADY_ATTACHED))
+			.given(imageService).attachToAuction(1L, 100L, newUrls);
+
+		assertErrorCode(() -> auctionService.update(1L, 100L, updateRequest("아이패드", null, null, newUrls)),
+			ImageErrorCode.IMAGE_ALREADY_ATTACHED);
+		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
+		assertThat(auction.getImages()).extracting(AuctionImage::getUrl)
+			.containsExactly("https://example.com/a.jpg", "https://example.com/b.jpg");
 	}
 
 	@Test
@@ -642,11 +723,24 @@ class AuctionServiceTest {
 	@Test
 	void 수정할_카테고리가_없으면_CATEGORY_NOT_FOUND() {
 		Auction auction = editableAuctionOf(1L);
-		given(categoryRepository.findById(99L)).willReturn(Optional.empty());
+		given(categoryService.getLeafOrThrow(99L))
+			.willThrow(new BusinessException(CategoryErrorCode.CATEGORY_NOT_FOUND));
 
 		assertErrorCode(() -> auctionService.update(1L, 100L,
 				new AuctionUpdateRequest(99L, "아이패드", null, null, null, null)),
 			CategoryErrorCode.CATEGORY_NOT_FOUND);
+		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
+	}
+
+	@Test
+	void 대분류로_수정하면_CATEGORY_NOT_LEAF이고_바뀌지_않는다() {   // R-91
+		Auction auction = editableAuctionOf(1L);
+		given(categoryService.getLeafOrThrow(30L))
+			.willThrow(new BusinessException(CategoryErrorCode.CATEGORY_NOT_LEAF));
+
+		assertErrorCode(() -> auctionService.update(1L, 100L,
+				new AuctionUpdateRequest(30L, "아이패드", null, null, null, null)),
+			CategoryErrorCode.CATEGORY_NOT_LEAF);
 		assertThat(auction.getTitle()).isEqualTo("맥북 프로");
 	}
 
@@ -942,7 +1036,7 @@ class AuctionServiceTest {
 
 	private void givenSellerAndCategoryExist() {
 		given(userRepository.findById(1L)).willReturn(Optional.of(seller));
-		given(categoryRepository.findById(10L)).willReturn(Optional.of(category));
+		given(categoryService.getLeafOrThrow(10L)).willReturn(category);
 		given(auctionRepository.save(any(Auction.class))).willAnswer(invocation -> invocation.getArgument(0));
 	}
 
