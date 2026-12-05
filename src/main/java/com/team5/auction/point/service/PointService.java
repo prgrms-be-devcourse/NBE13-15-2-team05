@@ -19,6 +19,12 @@ public interface PointService {
 	 */
 	void lockForBid(Long auctionId, Long bidderId, long amount, @Nullable Long prevBidderId, long prevAmount);
 
+	/**
+	 * lockForBid와 같지만, 사용 가능 포인트가 모자라면 아무것도 바꾸지 않고 false를 돌려준다.
+	 * 호출하는 쪽 트랜잭션 안에서만 부른다 (MANDATORY). 유저 락 순서는 lockForBid와 같다. (계약서 9.3 참고, R-108)
+	 */
+	boolean tryLockForBid(Long auctionId, Long bidderId, long amount, @Nullable Long prevBidderId, long prevAmount);
+
 	/** 운영자 경매 강제 취소 시 최고 입찰자 홀딩 해제. BID_UNLOCK. (R-61) */
 	void unlockBid(Long auctionId, Long userId, long amount);
 

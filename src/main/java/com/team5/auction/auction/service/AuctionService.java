@@ -1,7 +1,9 @@
 package com.team5.auction.auction.service;
 
 import com.team5.auction.auction.domain.Auction;
+import com.team5.auction.auction.domain.AuctionImage;
 import com.team5.auction.auction.domain.AuctionStatus;
+import com.team5.auction.auction.dto.AdminAuctionListResponse;
 import com.team5.auction.auction.dto.AuctionCreateRequest;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.auction.dto.AuctionResponse;
@@ -12,10 +14,10 @@ import com.team5.auction.auction.exception.AuctionErrorCode;
 import com.team5.auction.auction.repository.AuctionRepository;
 import com.team5.auction.bid.service.BidUnitPolicy;
 import com.team5.auction.category.domain.Category;
-import com.team5.auction.category.exception.CategoryErrorCode;
-import com.team5.auction.category.repository.CategoryRepository;
+import com.team5.auction.category.service.CategoryService;
 import com.team5.auction.common.config.AuctionPolicyProperties;
 import com.team5.auction.common.exception.BusinessException;
+import com.team5.auction.image.service.ImageService;
 import com.team5.auction.point.service.PointService;
 import com.team5.auction.trade.domain.TradeType;
 import com.team5.auction.trade.service.TradeService;
@@ -32,7 +34,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -46,6 +51,8 @@ public class AuctionService {
     private static final long PRICE_UNIT = 100L;
     private static final int MIN_IMAGE_COUNT = 1;
     private static final int MAX_IMAGE_COUNT = 10;
+    private static final int MIN_KEYWORD_LENGTH = 2;   // R-130
+    private static final int MAX_KEYWORD_LENGTH = 50;
 
     private final Clock clock;
 
@@ -55,7 +62,7 @@ public class AuctionService {
 
     private final AuctionRepository auctionRepository;
     private final UserRepository userRepository;
-    private final CategoryRepository categoryRepository;
+    private final CategoryService categoryService;
 
     // 입찰 단위 정책 (R-13). 상세조회의 minimumNextBid 계산용
     private final BidUnitPolicy bidUnitPolicy;
@@ -68,6 +75,9 @@ public class AuctionService {
     // 낙찰 시 거래 생성용 (R-42)
     private final TradeService tradeService;
 
+    // 업로드 이미지 확인·연결 (R-83)
+    private final ImageService imageService;
+
 
     @Transactional
     public Auction create(Long userId, AuctionCreateRequest request) {
@@ -78,8 +88,11 @@ public class AuctionService {
 
         User seller = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(UserErrorCode.USER_NOT_FOUND));
-        Category category = categoryRepository.findById(request.categoryId())
-                .orElseThrow(() -> new BusinessException(CategoryErrorCode.CATEGORY_NOT_FOUND));
+        if(seller.isWithdrawn()){       //탈퇴한 유저 검증
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+        }
+        //카테고리 자식 유무 검증
+        Category category = categoryService.getLeafOrThrow(request.categoryId());   // 대분류(하위가 있는 카테고리)에는 등록 불가 (R-91)
 
         LocalDateTime startAt = LocalDateTime.now(clock);
         AuctionPolicyProperties.Extension extension = policyProperties.extension();
@@ -103,12 +116,37 @@ public class AuctionService {
             auction.addImage(imageUrls.get(i), i);
         }
 
-        return auctionRepository.save(auction);
+        Auction saved = auctionRepository.save(auction);
+        // 경매 id가 있어야 붙일 수 있어서 저장 뒤에 한다. 여기서 실패하면 트랜잭션째 롤백된다
+        imageService.attachToAuction(userId, saved.getId(), imageUrls);
+        return saved;
     }
 
     //경매 목록 조회
-    public Page<AuctionListResponse> getAuctions(Long categoryId, AuctionStatus status, Pageable pageable) {
-        return auctionRepository.findAuctionList(categoryId, status, pageable);
+    public Page<AuctionListResponse> getAuctions(Long categoryId, AuctionStatus status, String keyword, Pageable pageable) {
+        String normalized = normalizeKeyword(keyword);
+        validateKeywordLength(normalized);
+        return auctionRepository.findAuctionList(categoryId, status, normalized, pageable);
+    }
+
+    //관리자용 경매 목록 조회 (상태가 null이면 전체 상태, R-131)
+    public Page<AdminAuctionListResponse> getAdminAuctions(AuctionStatus status, String keyword, Pageable pageable) {
+        return auctionRepository.findAdminAuctionList(status, normalizeKeyword(keyword), pageable);
+    }
+
+    /** 검색어 앞뒤 공백을 지운다. 비어 있으면 null을 돌려줘 키워드 조건 없이 조회하게 한다 */
+    private String normalizeKeyword(String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return null;
+        }
+        return keyword.strip();
+    }
+
+    /** 검색어는 2~50자 (R-130). null(검색어 없음)은 통과 */
+    private void validateKeywordLength(String keyword) {
+        if (keyword != null && (keyword.length() < MIN_KEYWORD_LENGTH || keyword.length() > MAX_KEYWORD_LENGTH)) {
+            throw new BusinessException(AuctionErrorCode.SEARCH_KEYWORD_INVALID);
+        }
     }
 
     //유저 경매 목록 조회
@@ -144,6 +182,9 @@ public class AuctionService {
         if (!auction.isSeller(userId)) {
             throw new BusinessException(AuctionErrorCode.AUCTION_NOT_OWNER);
         }
+        if(auction.getSeller().isWithdrawn()){       //탈퇴한 유저 검증
+            throw new BusinessException(UserErrorCode.USER_WITHDRAWN);
+        }
         if (!auction.isEditable()) {
             throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);
         }
@@ -159,8 +200,18 @@ public class AuctionService {
         //카테고리 검증 코드
         Category category = null;
         if (request.categoryId() != null) {
-            category = categoryRepository.findById(request.categoryId())
-                    .orElseThrow(() -> new BusinessException(CategoryErrorCode.CATEGORY_NOT_FOUND));
+            //카테고리 자식 유무 검사
+            category = categoryService.getLeafOrThrow(request.categoryId());
+        }
+
+        if (request.imageUrls() != null) {
+            // 새 목록을 먼저 확인·연결하고(R-83), 빠진 이미지는 뗀다(R-84)
+            imageService.attachToAuction(userId, auctionId, request.imageUrls());
+            Set<String> removed = auction.getImages().stream()
+                    .map(AuctionImage::getUrl)
+                    .collect(Collectors.toCollection(HashSet::new));
+            request.imageUrls().forEach(removed::remove);
+            imageService.detachFromAuction(auctionId, removed);
         }
 
         auction.update(category, request.title(), request.description(), request.startPrice(), request.buyNowPrice());
@@ -257,6 +308,11 @@ public class AuctionService {
         if (!auction.getEndAt().isAfter(LocalDateTime.now(clock))) {
             throw new BusinessException(AuctionErrorCode.AUCTION_NOT_EDITABLE);
         }
+    }
+
+    /** 탈퇴 판단용(R-74). 판매 중(ACTIVE)인 경매가 있으면 true */
+    public boolean hasActiveAuctionAsSeller(Long userId) {
+        return auctionRepository.existsBySellerIdAndStatus(userId, AuctionStatus.ACTIVE);
     }
 
     // 경매 기간 검증

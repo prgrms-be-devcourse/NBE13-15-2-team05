@@ -24,6 +24,7 @@ import org.testcontainers.utility.DockerImageName;
 import com.team5.auction.auction.domain.Auction;
 import com.team5.auction.auction.domain.AuctionImage;
 import com.team5.auction.auction.domain.AuctionStatus;
+import com.team5.auction.auction.dto.AdminAuctionListResponse;
 import com.team5.auction.auction.dto.AuctionListResponse;
 import com.team5.auction.category.domain.Category;
 import com.team5.auction.common.config.JpaConfig;
@@ -124,6 +125,83 @@ class AuctionRepositoryTest {
 		assertThat(titles(failed)).containsExactly("F");
 	}
 
+	// ===== 키워드 검색 =====
+	// setUp의 A~F 제목은 한 글자라 키워드 테스트용 경매를 따로 추가한다.
+
+	@Test
+	void 키워드가_제목_어디에든_포함된_경매만_조회한다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> page = findList(null, AuctionStatus.ACTIVE, "맥북", Sort.by("endAt"));
+
+		// 앞(맥북 프로), 중간(중고 맥북 에어), 뒤(애플 맥북) 모두 걸린다
+		assertThat(titles(page)).containsExactly("맥북 프로 16", "중고 맥북 에어", "애플 맥북");
+		assertThat(page.getTotalElements()).isEqualTo(3);
+	}
+
+	@Test
+	void 키워드가_없으면_제목_조건_없이_조회한다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> page = findList(null, AuctionStatus.ACTIVE, null, Sort.by("endAt"));
+
+		assertThat(page.getTotalElements()).isEqualTo(9);   // A~E 5건 + 키워드용 ACTIVE 4건
+	}
+
+	@Test
+	void 키워드와_일치하는_경매가_없으면_빈_목록을_돌려준다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> page = findList(null, AuctionStatus.ACTIVE, "갤럭시", Sort.by("endAt"));
+
+		assertThat(page.getContent()).isEmpty();
+		assertThat(page.getTotalElements()).isZero();
+	}
+
+	@Test
+	void 키워드는_카테고리_상태_조건과_함께_적용된다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> electronicsActive = findList(electronics.getId(), AuctionStatus.ACTIVE, "맥북", Sort.by("endAt"));
+		Page<AuctionListResponse> failed = findList(null, AuctionStatus.FAILED, "맥북", Sort.by("endAt"));
+
+		assertThat(titles(electronicsActive)).containsExactly("맥북 프로 16", "중고 맥북 에어");
+		assertThat(titles(failed)).containsExactly("맥북 유찰");
+	}
+
+	@Test
+	void 키워드_검색의_전체_건수도_키워드_기준이다() {
+		saveKeywordAuctions();
+
+		Page<AuctionListResponse> first = auctionRepository.findAuctionList(null, AuctionStatus.ACTIVE, "맥북",
+			PageRequest.of(0, 2, Sort.by("endAt")));
+
+		// countQuery에도 키워드 조건이 있어야 전체 건수가 9가 아니라 3이 된다
+		assertThat(titles(first)).containsExactly("맥북 프로 16", "중고 맥북 에어");
+		assertThat(first.getTotalElements()).isEqualTo(3);
+		assertThat(first.getTotalPages()).isEqualTo(2);
+		assertThat(first.hasNext()).isTrue();
+	}
+
+	/**
+	 * 키워드 검색용 경매를 추가합니다. 마감은 모두 A~F보다 빨라 마감순 정렬에서 맨 앞에 옵니다.
+	 * "맥북"이 들어간 ACTIVE 3건(전자기기 2, 의류 1), FAILED 1건, 들어가지 않은 ACTIVE 1건.
+	 */
+	private void saveKeywordAuctions() {
+		Category electronicsRef = em.getReference(Category.class, electronics.getId());
+		Category clothesRef = em.getReference(Category.class, clothes.getId());
+		User sellerRef = em.getReference(User.class, seller.getId());
+
+		saveAuction(sellerRef, electronicsRef, "맥북 프로 16", AuctionStatus.ACTIVE, NOW.plusHours(1), NOW.minusDays(1), 1_000_000);
+		saveAuction(sellerRef, electronicsRef, "중고 맥북 에어", AuctionStatus.ACTIVE, NOW.plusHours(2), NOW.minusDays(1), 500_000);
+		saveAuction(sellerRef, clothesRef, "애플 맥북", AuctionStatus.ACTIVE, NOW.plusHours(3), NOW.minusDays(1), 30_000);
+		saveAuction(sellerRef, electronicsRef, "아이패드", AuctionStatus.ACTIVE, NOW.plusHours(4), NOW.minusDays(1), 400_000);
+		saveAuction(sellerRef, electronicsRef, "맥북 유찰", AuctionStatus.FAILED, NOW.minusHours(1), NOW.minusDays(2), 700_000);
+
+		em.flush();
+		em.clear();
+	}
+
 	// ===== 정렬 (docs/API_컨트롤러별_작업.md: endAt,asc · createdAt,desc · currentPrice,asc|desc) =====
 
 	@Test
@@ -158,6 +236,21 @@ class AuctionRepositoryTest {
 		assertThat(titles(page)).containsExactly("D", "B", "A", "C");
 	}
 
+	@Test
+	void 대분류로_조회하면_소분류_경매까지_나온다() {   // R-92
+		Category hobby = Category.create("취미");
+		Category figure = Category.createChild(hobby, "피규어");
+		em.persist(hobby);
+		em.persist(figure);
+		saveAuction(em.getReference(User.class, seller.getId()), figure, "한정판 피규어", AuctionStatus.ACTIVE, NOW.plusDays(1), NOW.minusDays(1), 50_000);
+		em.flush();
+		em.clear();
+
+		assertThat(titles(findList(hobby.getId(), AuctionStatus.ACTIVE, null, Sort.by("endAt")))).containsExactly("한정판 피규어");
+		assertThat(titles(findList(figure.getId(), AuctionStatus.ACTIVE, null, Sort.by("endAt")))).containsExactly("한정판 피규어");
+		assertThat(findList(hobby.getId(), AuctionStatus.ACTIVE, null, Sort.by("endAt")).getTotalElements()).isEqualTo(1);
+	}
+
 	// ===== 페이징 =====
 
 	@Test
@@ -165,8 +258,8 @@ class AuctionRepositoryTest {
 		PageRequest firstPage = PageRequest.of(0, 3, Sort.by("endAt"));
 		PageRequest secondPage = PageRequest.of(1, 3, Sort.by("endAt"));
 
-		Page<AuctionListResponse> first = auctionRepository.findAuctionList(electronics.getId(), AuctionStatus.ACTIVE, firstPage);
-		Page<AuctionListResponse> second = auctionRepository.findAuctionList(electronics.getId(), AuctionStatus.ACTIVE, secondPage);
+		Page<AuctionListResponse> first = auctionRepository.findAuctionList(electronics.getId(), AuctionStatus.ACTIVE, null, firstPage);
+		Page<AuctionListResponse> second = auctionRepository.findAuctionList(electronics.getId(), AuctionStatus.ACTIVE, null, secondPage);
 
 		assertThat(titles(first)).containsExactly("A", "C", "D");
 		assertThat(first.getTotalElements()).isEqualTo(4);
@@ -283,6 +376,191 @@ class AuctionRepositoryTest {
 		assertThat(item.status()).isEqualTo(AuctionStatus.FAILED);
 	}
 
+	// ===== 운영자 경매 목록 (findAdminAuctionList, R-131) =====
+
+	@Test
+	void 운영자_목록은_상태를_지정하지_않으면_모든_상태의_경매를_조회한다() {
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		// 마감순: F(12시간 전, FAILED) A E C D B
+		assertThat(adminTitles(page)).containsExactly("F", "A", "E", "C", "D", "B");
+		assertThat(page.getTotalElements()).isEqualTo(6);
+	}
+
+	@Test
+	void 운영자_목록은_상태를_지정하면_그_상태의_경매만_조회한다() {
+		Page<AdminAuctionListResponse> active = findAdminList(AuctionStatus.ACTIVE, null);
+		Page<AdminAuctionListResponse> failed = findAdminList(AuctionStatus.FAILED, null);
+
+		assertThat(adminTitles(active)).containsExactly("A", "E", "C", "D", "B");
+		assertThat(adminTitles(failed)).containsExactly("F");
+		assertThat(failed.getTotalElements()).isEqualTo(1);
+	}
+
+	@Test
+	void 운영자_목록은_모든_판매자의_경매를_판매자_닉네임과_함께_조회한다() {
+		saveOtherSellerAuctions();
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		assertThat(page.getTotalElements()).isEqualTo(8);   // seller 6건 + 다른 판매자 G, H
+		assertThat(page.getContent())
+			.filteredOn(item -> item.title().equals("G") || item.title().equals("H"))
+			.extracting(AdminAuctionListResponse::sellerNickname)
+			.containsOnly("다른판매자");
+		assertThat(page.getContent())
+			.filteredOn(item -> item.title().equals("A"))
+			.extracting(AdminAuctionListResponse::sellerNickname)
+			.containsExactly("판매자");
+	}
+
+	@Test
+	void 운영자_목록에서_탈퇴한_판매자는_탈퇴한_회원으로_보인다() {
+		User withdrawn = em.find(User.class, seller.getId());
+		withdrawn.withdraw(NOW);
+		em.flush();
+		em.clear();
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		assertThat(page.getContent())
+			.extracting(AdminAuctionListResponse::sellerNickname)
+			.containsOnly(User.WITHDRAWN_DISPLAY_NAME);
+	}
+
+	@Test
+	void 운영자_목록은_키워드와_상태를_함께_적용하고_전체_건수도_그_기준이다() {
+		saveKeywordAuctions();
+
+		Page<AdminAuctionListResponse> all = findAdminList(null, "맥북");
+		Page<AdminAuctionListResponse> active = auctionRepository.findAdminAuctionList(AuctionStatus.ACTIVE, "맥북",
+			PageRequest.of(0, 2, Sort.by("endAt")));
+
+		// 상태 무관: 맥북 유찰(FAILED)까지 4건
+		assertThat(adminTitles(all)).containsExactly("맥북 유찰", "맥북 프로 16", "중고 맥북 에어", "애플 맥북");
+		assertThat(all.getTotalElements()).isEqualTo(4);
+		// ACTIVE만, 2개씩: countQuery에도 키워드·상태 조건이 있어야 3이 된다
+		assertThat(adminTitles(active)).containsExactly("맥북 프로 16", "중고 맥북 에어");
+		assertThat(active.getTotalElements()).isEqualTo(3);
+		assertThat(active.hasNext()).isTrue();
+	}
+
+	@Test
+	void 운영자_목록_항목에_경매_정보가_담긴다() {
+		Page<AdminAuctionListResponse> page = findAdminList(AuctionStatus.FAILED, null);
+
+		AdminAuctionListResponse item = page.getContent().getFirst();
+		assertThat(item.id()).isNotNull();
+		assertThat(item.title()).isEqualTo("F");
+		assertThat(item.sellerNickname()).isEqualTo("판매자");
+		assertThat(item.thumbnailUrl()).isEqualTo("https://img.test/F-main.jpg");
+		assertThat(item.categoryName()).isEqualTo("의류");
+		assertThat(item.currentPrice()).isEqualTo(70_000L);
+		assertThat(item.buyNowPrice()).isNull();
+		assertThat(item.bidCount()).isZero();
+		assertThat(item.status()).isEqualTo(AuctionStatus.FAILED);
+		assertThat(item.endAt()).isEqualTo(NOW.minusHours(12));
+	}
+
+	// ---- 최고 입찰자 닉네임 (buyerNickname) ----
+
+	@Test
+	void 운영자_목록은_입찰이_있는_경매에_최고_입찰자_닉네임을_담는다() {
+		placeBidOn("A", "입찰자");
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		assertThat(page.getContent())
+			.filteredOn(item -> item.title().equals("A"))
+			.extracting(AdminAuctionListResponse::buyerNickname)
+			.containsExactly("입찰자");
+	}
+
+	@Test
+	void 운영자_목록은_입찰이_없는_경매도_빠짐없이_보여주고_최고_입찰자는_null이다() {
+		placeBidOn("A", "입찰자");
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		// 최고 입찰자를 inner join하면 입찰 없는 B~F가 빠진다. left join이어야 6건 모두 나온다
+		assertThat(adminTitles(page)).containsExactly("F", "A", "E", "C", "D", "B");
+		assertThat(page.getTotalElements()).isEqualTo(6);
+		assertThat(page.getContent())
+			.filteredOn(item -> !item.title().equals("A"))
+			.extracting(AdminAuctionListResponse::buyerNickname)
+			.containsOnlyNulls();
+	}
+
+	@Test
+	void 운영자_목록에서_탈퇴한_최고_입찰자는_탈퇴한_회원으로_보인다() {
+		User bidder = placeBidOn("A", "입찰자");
+		em.find(User.class, bidder.getId()).withdraw(NOW);
+		em.flush();
+		em.clear();
+
+		Page<AdminAuctionListResponse> page = findAdminList(null, null);
+
+		assertThat(page.getContent())
+			.filteredOn(item -> item.title().equals("A"))
+			.extracting(AdminAuctionListResponse::buyerNickname)
+			.containsExactly(User.WITHDRAWN_DISPLAY_NAME);
+	}
+
+	/** 새 회원을 만들어 제목이 title인 경매에 입찰시킵니다(최고 입찰자가 됩니다). */
+	private User placeBidOn(String title, String nickname) {
+		User bidder = User.createUser(nickname + "@test.com", "password", nickname, null);
+		em.persist(bidder);
+		Auction auction = findByTitle(title);
+		auction.applyBid(bidder, auction.getCurrentPrice() + 1_000L, NOW);
+		em.flush();
+		em.clear();
+		return bidder;
+	}
+
+	/** 운영자 목록을 마감순(endAt ASC)으로 조회합니다. */
+	private Page<AdminAuctionListResponse> findAdminList(AuctionStatus status, String keyword) {
+		return auctionRepository.findAdminAuctionList(status, keyword, PageRequest.of(0, 20, Sort.by("endAt")));
+	}
+
+	private List<String> adminTitles(Page<AdminAuctionListResponse> page) {
+		return page.getContent().stream().map(AdminAuctionListResponse::title).toList();
+	}
+
+	// ===== 판매 중 경매 존재 여부 (existsBySellerIdAndStatus, R-74 탈퇴 판단) =====
+
+	@Test
+	void 판매자에게_지정한_상태의_경매가_있으면_true다() {
+		assertThat(auctionRepository.existsBySellerIdAndStatus(seller.getId(), AuctionStatus.ACTIVE)).isTrue();
+		assertThat(auctionRepository.existsBySellerIdAndStatus(seller.getId(), AuctionStatus.FAILED)).isTrue();
+	}
+
+	@Test
+	void 판매자에게_지정한_상태의_경매가_없으면_false다() {
+		assertThat(auctionRepository.existsBySellerIdAndStatus(seller.getId(), AuctionStatus.SOLD)).isFalse();
+	}
+
+	@Test
+	void 끝난_경매만_있는_판매자는_ACTIVE_조회에서_false다() {
+		User ended = User.createUser("ended@test.com", "password", "마감판매자", null);
+		em.persist(ended);
+		Category categoryRef = em.getReference(Category.class, electronics.getId());
+		saveAuction(ended, categoryRef, "S", AuctionStatus.SOLD, NOW.minusDays(1), NOW.minusDays(3), 10_000);
+		saveAuction(ended, categoryRef, "X", AuctionStatus.FAILED, NOW.minusDays(1), NOW.minusDays(3), 10_000);
+		em.clear();
+
+		assertThat(auctionRepository.existsBySellerIdAndStatus(ended.getId(), AuctionStatus.ACTIVE)).isFalse();
+	}
+
+	@Test
+	void 다른_판매자의_ACTIVE_경매는_세지_않는다() {
+		User noAuction = User.createUser("none@test.com", "password", "경매없음", null);
+		em.persist(noAuction);
+		em.flush();
+
+		// seller에게는 ACTIVE 경매가 5개 있지만, noAuction에게는 하나도 없다
+		assertThat(auctionRepository.existsBySellerIdAndStatus(noAuction.getId(), AuctionStatus.ACTIVE)).isFalse();
+	}
+
 	// ===== 헬퍼 =====
 
 	/** 컨트롤러 기본값과 같은 최신순(createdAt DESC)으로 내 판매 목록을 조회합니다. */
@@ -379,7 +657,11 @@ class AuctionRepositoryTest {
 	}
 
 	private Page<AuctionListResponse> findList(Long categoryId, AuctionStatus status, Sort sort) {
-		return auctionRepository.findAuctionList(categoryId, status, PageRequest.of(0, 20, sort));
+		return findList(categoryId, status, null, sort);
+	}
+
+	private Page<AuctionListResponse> findList(Long categoryId, AuctionStatus status, String keyword, Sort sort) {
+		return auctionRepository.findAuctionList(categoryId, status, keyword, PageRequest.of(0, 20, sort));
 	}
 
 	private List<String> titles(Page<AuctionListResponse> page) {

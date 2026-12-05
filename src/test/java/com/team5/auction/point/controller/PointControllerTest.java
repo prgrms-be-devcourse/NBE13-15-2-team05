@@ -136,7 +136,7 @@ class PointControllerTest {
     void 변동_내역을_조회하면_토큰의_userId로_최신순_20건씩_조회해_PageResponse로_돌려준다() throws Exception {
         BalanceHistoryResponse history = new BalanceHistoryResponse(3L, BalanceHistoryType.BID_LOCK, 12_000,
                 88_000, 12_000, RefType.AUCTION, 10L, LocalDateTime.of(2026, 11, 30, 10, 0, 1));
-        given(pointQueryService.getBalanceHistories(eq(USER_ID), any(Pageable.class)))
+        given(pointQueryService.getBalanceHistories(eq(USER_ID), any(), any(Pageable.class)))
                 .willReturn(new PageImpl<>(List.of(history), PageRequest.of(0, 20), 1));
 
         mockMvc.perform(get("/api/users/me/balance-histories")
@@ -157,7 +157,7 @@ class PointControllerTest {
                 .andExpect(jsonPath("$.data.hasNext").value(false));
 
         ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
-        then(pointQueryService).should().getBalanceHistories(eq(USER_ID), pageable.capture());
+        then(pointQueryService).should().getBalanceHistories(eq(USER_ID), any(), pageable.capture());
         assertThat(pageable.getValue().getPageNumber()).isZero();
         assertThat(pageable.getValue().getPageSize()).isEqualTo(20);
         assertThat(pageable.getValue().getSort()).isEqualTo(Sort.by(Sort.Direction.DESC, "id"));
@@ -165,7 +165,7 @@ class PointControllerTest {
 
     @Test
     void page와_size를_주면_그_값으로_조회한다() throws Exception {
-        given(pointQueryService.getBalanceHistories(eq(USER_ID), any(Pageable.class)))
+        given(pointQueryService.getBalanceHistories(eq(USER_ID), any(), any(Pageable.class)))
                 .willReturn(Page.empty());
 
         mockMvc.perform(get("/api/users/me/balance-histories")
@@ -175,9 +175,35 @@ class PointControllerTest {
                 .andExpect(status().isOk());
 
         ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
-        then(pointQueryService).should().getBalanceHistories(eq(USER_ID), pageable.capture());
+        then(pointQueryService).should().getBalanceHistories(eq(USER_ID), any(), pageable.capture());
         assertThat(pageable.getValue().getPageNumber()).isEqualTo(2);
         assertThat(pageable.getValue().getPageSize()).isEqualTo(5);
+    }
+
+    @Test
+    void type을_주면_그_유형으로_조회한다() throws Exception {
+        given(pointQueryService.getBalanceHistories(eq(USER_ID), any(), any(Pageable.class)))
+                .willReturn(Page.empty());
+
+        mockMvc.perform(get("/api/users/me/balance-histories")
+                        .param("type", "CHARGE")
+                        .header(HttpHeaders.AUTHORIZATION, bearer()))
+                .andExpect(status().isOk());
+
+        then(pointQueryService).should()
+                .getBalanceHistories(eq(USER_ID), eq(BalanceHistoryType.CHARGE), any(Pageable.class));
+    }
+
+    @Test
+    void 없는_유형이면_400_INVALID_INPUT이고_서비스를_호출하지_않는다() throws Exception {
+        mockMvc.perform(get("/api/users/me/balance-histories")
+                        .param("type", "NOPE")
+                        .header(HttpHeaders.AUTHORIZATION, bearer()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.error.fieldErrors[0].field").value("type"));
+
+        then(pointQueryService).shouldHaveNoInteractions();
     }
 
     @Test

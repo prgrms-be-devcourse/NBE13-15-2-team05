@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.team5.auction.category.dto.CategoryRequest;
 import com.team5.auction.category.dto.CategoryResponse;
+import com.team5.auction.category.dto.CategoryCreateRequest;
+import com.team5.auction.category.dto.CategoryCreateResponse;
 import com.team5.auction.category.service.CategoryService;
 import com.team5.auction.common.response.ApiResponse;
 
@@ -27,11 +29,11 @@ import lombok.RequiredArgsConstructor;
 
 public class AdminCategoryController {
     private final CategoryService categoryService;
-    @Operation(summary = "카테고리 등록")
+    @Operation(summary = "카테고리 등록", description = "parentId가 없으면 대분류, 있으면 그 아래 소분류. 2단계까지이고 경매가 달린 카테고리 아래에는 만들 수 없습니다. (R-90, R-93)")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<CategoryResponse> createCategory(@Valid @RequestBody CategoryRequest request) {
-        return ApiResponse.ok(categoryService.create(request.name()));
+    public ApiResponse<CategoryCreateResponse> createCategory(@Valid @RequestBody CategoryCreateRequest request) {
+        return ApiResponse.ok(categoryService.create(request.name(), request.parentId()));
     }
 
     @Operation(summary = "카테고리 이름 수정")
@@ -41,7 +43,7 @@ public class AdminCategoryController {
         return ApiResponse.ok(categoryService.update(id, request.name()));
     }
 
-    @Operation(summary = "카테고리 삭제", description = "경매가 하나라도 달린 카테고리는 삭제할 수 없습니다. (R-64)")
+    @Operation(summary = "카테고리 삭제", description = "경매나 하위 카테고리가 달린 카테고리는 삭제할 수 없습니다. (R-64)")
     @DeleteMapping("/{id}")
     public ApiResponse<Void> deleteCategory(@PathVariable Long id) {
         categoryService.delete(id);

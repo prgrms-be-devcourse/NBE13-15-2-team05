@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { useAuth } from '@/auth/AuthProvider'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
+import { availabilityHint, useAvailability } from '@/hooks/useAvailability'
 import { ApiError } from '@/lib/api'
 import { endpoints } from '@/lib/endpoints'
 import { AuthShell } from './AuthShell'
@@ -12,6 +13,7 @@ type Form = { email: string; password: string; passwordConfirm: string; nickname
 type Errors = Partial<Record<keyof Form, string>>
 
 const PHONE = /^01[016789]-\d{3,4}-\d{4}$/
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** 숫자만 입력해도 010-1234-5678 모양으로 맞춘다 */
 function formatPhone(input: string) {
@@ -24,7 +26,7 @@ function formatPhone(input: string) {
 
 function validate(f: Form): Errors {
   const e: Errors = {}
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email)) e.email = '이메일 형식을 확인해 주세요.'
+  if (!EMAIL.test(f.email)) e.email = '이메일 형식을 확인해 주세요.'
   if (f.password.length < 8 || f.password.length > 64) e.password = '비밀번호는 8자 이상 64자 이하예요.'
   if (f.passwordConfirm !== f.password) e.passwordConfirm = '비밀번호가 서로 달라요.'
   if (f.nickname.trim().length < 2 || f.nickname.trim().length > 30) e.nickname = '닉네임은 2자 이상 30자 이하예요.'
@@ -38,6 +40,11 @@ export function SignupPage() {
   const [form, setForm] = useState<Form>({ email: '', password: '', passwordConfirm: '', nickname: '', phone: '' })
   const [errors, setErrors] = useState<Errors>({})
   const [loading, setLoading] = useState(false)
+  const nick = form.nickname.trim()
+  const emailState = useAvailability('email', form.email, { valid: EMAIL.test(form.email.trim()) })
+  const nicknameState = useAvailability('nickname', form.nickname, { valid: nick.length >= 2 && nick.length <= 30 })
+  const takenEmail = emailState === 'taken' ? '이미 가입한 이메일이에요. 로그인해 보세요.' : undefined
+  const takenNickname = nicknameState === 'taken' ? '이미 쓰는 닉네임이에요. 다른 이름을 골라 주세요.' : undefined
 
   const set = (key: keyof Form) => (value: string) => {
     setForm((f) => ({ ...f, [key]: value }))
@@ -48,7 +55,7 @@ export function SignupPage() {
     e.preventDefault()
     const v = validate(form)
     setErrors(v)
-    if (Object.keys(v).length) return
+    if (Object.keys(v).length || takenEmail || takenNickname) return
 
     setLoading(true)
     try {
@@ -83,7 +90,7 @@ export function SignupPage() {
       }
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
-        <Field label="이메일" error={errors.email} required>
+        <Field label="이메일" error={errors.email ?? takenEmail} hint={availabilityHint(emailState, '이메일')} required>
           {(p) => <Input {...p} type="email" autoComplete="email" placeholder="name@example.com" value={form.email} onChange={(e) => set('email')(e.target.value)} autoFocus />}
         </Field>
         <Field label="비밀번호" error={errors.password} hint="8자 이상" required>
@@ -92,7 +99,7 @@ export function SignupPage() {
         <Field label="비밀번호 확인" error={errors.passwordConfirm} required>
           {(p) => <Input {...p} type="password" autoComplete="new-password" value={form.passwordConfirm} onChange={(e) => set('passwordConfirm')(e.target.value)} />}
         </Field>
-        <Field label="닉네임" error={errors.nickname} hint="다른 사람에게 보이는 이름이에요" required>
+        <Field label="닉네임" error={errors.nickname ?? takenNickname} hint={availabilityHint(nicknameState, '닉네임') ?? '다른 사람에게 보이는 이름이에요'} required>
           {(p) => <Input {...p} autoComplete="nickname" placeholder="빈티지상회" value={form.nickname} onChange={(e) => set('nickname')(e.target.value)} />}
         </Field>
         <Field label="휴대폰 번호" error={errors.phone} hint="거래가 성립하면 상대방에게만 보여요" required>

@@ -15,6 +15,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.LocalDateTime;
+import org.hibernate.annotations.ColumnDefault;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -59,6 +61,21 @@ public class User extends BaseEntity {
 	@Embedded
 	private Address address;
 
+	/** 회원 상태 (R-75). 기존 행은 ACTIVE로 채운다 */
+	@Enumerated(EnumType.STRING)
+	@ColumnDefault("'ACTIVE'")
+	@Column(nullable = false, length = 20)
+	private UserStatus status;
+
+	/** 탈퇴 시각. 탈퇴 전에는 null (R-75) */
+	private LocalDateTime withdrawnAt;
+
+	/** 탈퇴 회원 표시 이름 (R-79) */
+	public static final String WITHDRAWN_DISPLAY_NAME = "탈퇴한 회원";
+
+	/** 탈퇴 익명화 접두어 (R-76). 가입·수정·중복 확인에서 이 접두어로 시작하는 닉네임은 받지 않는다 */
+	public static final String WITHDRAWN_PREFIX = "withdrawn_";
+
 	public boolean hasAddress() {
 		return address != null;
 	}
@@ -72,10 +89,16 @@ public class User extends BaseEntity {
 		this.availableBalance = 0;
 		this.lockedBalance = 0;
 		this.address = null;
+		this.status = UserStatus.ACTIVE;
 	}
 
 	public static User createUser(String email, String password, String nickname, String phone){
 		return new User(email, password, nickname, phone, Role.USER);
+	}
+
+	/** 운영자. 가입 API가 없으므로 시연용 초기 데이터에서만 만든다 */
+	public static User createAdmin(String email, String password, String nickname, String phone){
+		return new User(email, password, nickname, phone, Role.ADMIN);
 	}
 
 	public void changeNickname(String nickname){
@@ -94,6 +117,31 @@ public class User extends BaseEntity {
 		if(lockedBalance > 0){
 			throw new BusinessException(UserErrorCode.ADDRESS_REQUIRED_WHILE_LOCKED);
 		}
+		this.address = null;
+	}
+
+	public boolean isWithdrawn() {
+		return status == UserStatus.WITHDRAWN;
+	}
+
+	/** 화면에 보일 이름. 탈퇴 회원이면 "탈퇴한 회원" (R-79). 응답 DTO에서 닉네임 대신 쓴다 */
+	public String displayName() {
+		return isWithdrawn() ? WITHDRAWN_DISPLAY_NAME : nickname;
+	}
+
+	/**
+	 * 탈퇴: 상태 변경 + 익명화 (R-75, R-76).
+	 * 탈퇴 가능 여부(R-74)는 WithdrawalChecker가 먼저 확인한다. 이미 탈퇴했으면 코드 버그다
+	 */
+	public void withdraw(LocalDateTime now) {
+		if (isWithdrawn()) {
+			throw new IllegalStateException("이미 탈퇴한 회원입니다. userId=" + id);
+		}
+		this.status = UserStatus.WITHDRAWN;
+		this.withdrawnAt = now;
+		this.email = WITHDRAWN_PREFIX + id;
+		this.nickname = WITHDRAWN_PREFIX + id;
+		this.phone = null;
 		this.address = null;
 	}
 

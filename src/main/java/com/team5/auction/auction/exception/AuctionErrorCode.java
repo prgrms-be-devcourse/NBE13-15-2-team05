@@ -12,7 +12,10 @@ public enum AuctionErrorCode implements ErrorCode {
 	PRICE_UNIT_INVALID(HttpStatus.BAD_REQUEST, "가격은 100원 단위, 최소 1,000원입니다."),  // R-08
 	IMAGE_COUNT_INVALID(HttpStatus.BAD_REQUEST, "이미지는 1장 이상 10장 이하입니다."),  // R-09
 	AUCTION_NOT_OWNER(HttpStatus.FORBIDDEN, "본인 경매가 아닙니다."),
-	AUCTION_NOT_EDITABLE(HttpStatus.CONFLICT, "입찰이 있거나 진행 중이 아닌 경매는 수정·취소할 수 없습니다.");  // R-06
+	AUCTION_NOT_EDITABLE(HttpStatus.CONFLICT, "입찰이 있거나 진행 중이 아닌 경매는 수정·취소할 수 없습니다."),  // R-06
+
+	// ---- 심화: 검색 (R-130) ----
+	SEARCH_KEYWORD_INVALID(HttpStatus.BAD_REQUEST, "검색어는 2~50자로 입력해 주세요.");  // R-130
 
 	private final HttpStatus status;
 	private final String message;

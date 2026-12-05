@@ -4,6 +4,7 @@ import { AppLayout } from '@/components/layout/AppLayout'
 import { AdminPage } from '@/pages/AdminPage'
 import { AuctionDetailPage } from '@/pages/auction/AuctionDetailPage'
 import { AuctionFormPage } from '@/pages/auction/AuctionFormPage'
+import { ChatPage } from '@/pages/chat/ChatPage'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { SignupPage } from '@/pages/auth/SignupPage'
 import { HomePage } from '@/pages/HomePage'
@@ -45,6 +46,8 @@ const router = createBrowserRouter([
           { path: '/trades', element: auth(<TradesPage />) },
           { path: '/trades/:id', element: auth(<TradeDetailPage />) },
           { path: '/notifications', element: auth(<NotificationsPage />) },
+          { path: '/chats', element: auth(<ChatPage />) },
+          { path: '/chats/:tradeId', element: auth(<ChatPage />) },
           { path: '/admin', element: <RequireAuth admin><AdminPage /></RequireAuth> },
           { path: '*', element: <NotFoundPage /> },
         ],

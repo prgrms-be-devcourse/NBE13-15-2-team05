@@ -39,9 +39,10 @@ public class AuctionController {
     public ApiResponse<PageResponse<AuctionListResponse>> getAuctions(
             @RequestParam(required = false) Long categoryId,
             @RequestParam(defaultValue = "ACTIVE") AuctionStatus status,
+            @RequestParam(required = false) String keyword,
             @PageableDefault(size = 20, sort = "endAt", direction = Sort.Direction.ASC) Pageable pageable) {
 
-        return ApiResponse.ok(PageResponse.from(auctionService.getAuctions(categoryId, status, pageable)));
+        return ApiResponse.ok(PageResponse.from(auctionService.getAuctions(categoryId, status, keyword, pageable)));
     }
 
 

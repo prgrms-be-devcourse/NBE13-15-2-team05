@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -21,14 +22,16 @@ import org.springframework.web.method.support.ModelAndViewContainer;
 
 import com.team5.auction.common.entity.RefType;
 import com.team5.auction.common.security.LoginUser;
+import com.team5.auction.common.stream.UserStreamSender;
 import com.team5.auction.notification.controller.NotificationController;
 import com.team5.auction.notification.domain.NotificationType;
 import com.team5.auction.notification.dto.NotificationResponse;
 import com.team5.auction.notification.event.NotificationCreatedEvent;
 import com.team5.auction.notification.service.NotificationService;
 import com.team5.auction.user.domain.Role;
+import com.team5.auction.user.event.UserWithdrawnEvent;
 
-/** 실시간 알림 구독(SSE): 연결 직후 connected, 내 알림만 전송, 탭 여러 개, 연결 정리 */
+/** 실시간 알림 구독(SSE): 연결 직후 connected, 내 알림만 전송, 탭 여러 개, 연결 정리, 다른 도메인 이벤트 전송, 탈퇴 시 종료 */
 class NotificationStreamTest {
 
 	private static final Long ME = 7L;
@@ -114,6 +117,48 @@ class NotificationStreamTest {
 		assertThat(body(result)).contains(":ping");
 	}
 
+	@Test
+	void UserStreamSender로_보낸_이벤트는_받는_사람의_모든_연결로_간다() throws Exception {
+		MvcResult first = subscribe(ME);
+		MvcResult second = subscribe(ME);
+		MvcResult other = subscribe(OTHER);
+
+		UserStreamSender sender = stream;
+		sender.send(ME, "chat", new ChatPayload(5L, "안녕하세요"));
+
+		assertThat(body(first)).contains("event:chat").contains("\"content\":\"안녕하세요\"");
+		assertThat(body(second)).contains("event:chat");
+		assertThat(body(other)).doesNotContain("event:chat");
+	}
+
+	@Test
+	void UserStreamSender는_연결이_없으면_조용히_넘어간다() {
+		assertThatCode(() -> stream.send(ME, "chat", new ChatPayload(5L, "안녕하세요")))
+			.doesNotThrowAnyException();
+	}
+
+	@Test
+	void 탈퇴하면_그_회원의_연결을_모두_닫는다() throws Exception {
+		MvcResult first = subscribe(ME);
+		MvcResult second = subscribe(ME);
+		subscribe(OTHER);
+
+		stream.onUserWithdrawn(new UserWithdrawnEvent(ME));
+
+		assertThat(stream.subscriberCount(ME)).isZero();
+		assertThat(stream.subscriberCount(OTHER)).isEqualTo(1);
+		assertThat(first.getAsyncResult()).isNull();
+		assertThat(second.getAsyncResult()).isNull();
+	}
+
+	@Test
+	void 연결이_없는_회원이_탈퇴해도_조용히_넘어간다() {
+		assertThatCode(() -> stream.onUserWithdrawn(new UserWithdrawnEvent(ME))).doesNotThrowAnyException();
+	}
+
+	private record ChatPayload(Long id, String content) {
+	}
+
 	private MvcResult subscribe(Long userId) throws Exception {
 		return mockMvc.perform(get("/api/notifications/stream")
 				.accept(MediaType.TEXT_EVENT_STREAM)
@@ -128,7 +173,7 @@ class NotificationStreamTest {
 	}
 
 	private String body(MvcResult result) throws Exception {
-		return result.getResponse().getContentAsString();
+		return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
 	}
 
 	/** 시큐리티 없이 @AuthenticationPrincipal LoginUser를 요청 속성에서 꺼내 준다 */

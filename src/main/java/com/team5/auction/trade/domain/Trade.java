@@ -131,6 +131,11 @@ public class Trade extends BaseEntity {
 		return isBuyer(userId) || isSeller(userId);
 	}
 
+	/** 거래 상대방(구매자·판매자) 반환 */
+	public User getCounterpart(Long userId) {
+		return isSeller(userId) ? buyer : seller ;
+	}
+
 	/** 송장 등록. PAID → SHIPPED (R-51, R-52) */
 	public void registerTracking(String trackingNumber, LocalDateTime now, int autoConfirmDays) {
 		if (this.status != TradeStatus.PAID) {
