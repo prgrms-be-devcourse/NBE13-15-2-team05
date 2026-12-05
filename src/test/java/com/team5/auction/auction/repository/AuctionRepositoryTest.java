@@ -236,6 +236,21 @@ class AuctionRepositoryTest {
 		assertThat(titles(page)).containsExactly("D", "B", "A", "C");
 	}
 
+	@Test
+	void 대분류로_조회하면_소분류_경매까지_나온다() {   // R-92
+		Category hobby = Category.create("취미");
+		Category figure = Category.createChild(hobby, "피규어");
+		em.persist(hobby);
+		em.persist(figure);
+		saveAuction(em.getReference(User.class, seller.getId()), figure, "한정판 피규어", AuctionStatus.ACTIVE, NOW.plusDays(1), NOW.minusDays(1), 50_000);
+		em.flush();
+		em.clear();
+
+		assertThat(titles(findList(hobby.getId(), AuctionStatus.ACTIVE, null, Sort.by("endAt")))).containsExactly("한정판 피규어");
+		assertThat(titles(findList(figure.getId(), AuctionStatus.ACTIVE, null, Sort.by("endAt")))).containsExactly("한정판 피규어");
+		assertThat(findList(hobby.getId(), AuctionStatus.ACTIVE, null, Sort.by("endAt")).getTotalElements()).isEqualTo(1);
+	}
+
 	// ===== 페이징 =====
 
 	@Test
