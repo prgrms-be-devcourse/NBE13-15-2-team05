@@ -3,6 +3,7 @@ package com.team5.auction.image.service;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.util.Collection;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -52,6 +53,38 @@ public class ImageService {
 			throw e;
 		}
 		return url;
+	}
+
+	/**
+	 * 경매 등록·수정 때 이미지를 경매에 붙인다 (R-83). 경매 트랜잭션 안에서 불러야 한다.
+	 * 우리 저장소 URL만 확인하고, 외부 URL은 그대로 둔다 (R-80).
+	 * - 업로드 기록이 없거나 판매자가 올린 이미지가 아니면 IMAGE_NOT_OWNER
+	 * - 다른 경매에 붙어 있으면 IMAGE_ALREADY_ATTACHED (attachTo가 던진다). 같은 경매에 다시 붙이는 것은 괜찮다
+	 */
+	public void attachToAuction(Long sellerId, Long auctionId, Collection<String> urls) {
+		for (String url : urls) {
+			if (!imageStorage.isStoredUrl(url)) {
+				continue;
+			}
+			UploadedImage image = uploadedImageRepository.findByUrl(url)
+				.orElseThrow(() -> new BusinessException(ImageErrorCode.IMAGE_NOT_OWNER));
+			if (!image.isUploadedBy(sellerId)) {
+				throw new BusinessException(ImageErrorCode.IMAGE_NOT_OWNER);
+			}
+			image.attachTo(auctionId);
+		}
+	}
+
+	/** 경매 수정에서 빠진 이미지를 경매에서 뗀다. 이후 정리 스케줄러 대상이 된다 (R-84) */
+	public void detachFromAuction(Long auctionId, Collection<String> urls) {
+		for (String url : urls) {
+			if (!imageStorage.isStoredUrl(url)) {
+				continue;
+			}
+			uploadedImageRepository.findByUrl(url)
+				.filter(image -> auctionId.equals(image.getAuctionId()))   // 이 경매에 붙어 있던 것만 뗀다
+				.ifPresent(UploadedImage::detach);
+		}
 	}
 
 	private User findActiveUser(Long userId) {

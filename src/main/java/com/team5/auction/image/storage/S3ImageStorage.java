@@ -52,6 +52,11 @@ public class S3ImageStorage implements ImageStorage {
 			.build());
 	}
 
+	@Override
+	public boolean isStoredUrl(String url) {
+		return url != null && url.startsWith(urlPrefix);
+	}
+
 	private static String stripTrailingSlash(String url) {
 		return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
 	}

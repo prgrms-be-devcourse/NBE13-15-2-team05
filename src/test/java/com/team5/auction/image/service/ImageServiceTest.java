@@ -197,6 +197,93 @@ class ImageServiceTest {
 		then(imageStorage).should().delete(storedName.getValue());
 	}
 
+	// ---- 경매에 붙이기·떼기 (R-83, R-84) ----
+
+	private static final Long AUCTION_ID = 100L;
+	private static final String UPLOADED_URL = URL_PREFIX + "a.jpg";
+	private static final String EXTERNAL_URL = "https://example.com/a.jpg";
+
+	@Test
+	void 판매자가_올린_이미지를_경매에_붙인다() {
+		UploadedImage image = givenUploaded(UPLOADED_URL, user, null);
+
+		imageService.attachToAuction(USER_ID, AUCTION_ID, List.of(UPLOADED_URL));
+
+		assertThat(image.getAuctionId()).isEqualTo(AUCTION_ID);
+	}
+
+	@Test
+	void 외부_URL은_업로드_기록을_찾지_않고_통과한다() {   // R-80
+		given(imageStorage.isStoredUrl(EXTERNAL_URL)).willReturn(false);
+
+		imageService.attachToAuction(USER_ID, AUCTION_ID, List.of(EXTERNAL_URL));
+
+		then(uploadedImageRepository).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void 우리_저장소_URL인데_업로드_기록이_없으면_IMAGE_NOT_OWNER() {
+		given(imageStorage.isStoredUrl(UPLOADED_URL)).willReturn(true);
+		given(uploadedImageRepository.findByUrl(UPLOADED_URL)).willReturn(Optional.empty());
+
+		assertError(() -> imageService.attachToAuction(USER_ID, AUCTION_ID, List.of(UPLOADED_URL)),
+			ImageErrorCode.IMAGE_NOT_OWNER);
+	}
+
+	@Test
+	void 남이_올린_이미지를_붙이면_IMAGE_NOT_OWNER이고_붙지_않는다() {
+		User other = User.createUser("other@test.com", "password", "남", null);
+		ReflectionTestUtils.setField(other, "id", 2L);
+		UploadedImage image = givenUploaded(UPLOADED_URL, other, null);
+
+		assertError(() -> imageService.attachToAuction(USER_ID, AUCTION_ID, List.of(UPLOADED_URL)),
+			ImageErrorCode.IMAGE_NOT_OWNER);
+		assertThat(image.isAttached()).isFalse();
+	}
+
+	@Test
+	void 다른_경매에_붙은_이미지를_붙이면_IMAGE_ALREADY_ATTACHED() {
+		givenUploaded(UPLOADED_URL, user, 999L);
+
+		assertError(() -> imageService.attachToAuction(USER_ID, AUCTION_ID, List.of(UPLOADED_URL)),
+			ImageErrorCode.IMAGE_ALREADY_ATTACHED);
+	}
+
+	@Test
+	void 같은_경매에_이미_붙은_이미지는_다시_붙여도_된다() {   // 수정 때 남겨 둔 이미지
+		UploadedImage image = givenUploaded(UPLOADED_URL, user, AUCTION_ID);
+
+		imageService.attachToAuction(USER_ID, AUCTION_ID, List.of(UPLOADED_URL));
+
+		assertThat(image.getAuctionId()).isEqualTo(AUCTION_ID);
+	}
+
+	@Test
+	void 빠진_이미지는_경매에서_뗀다() {   // R-84
+		UploadedImage image = givenUploaded(UPLOADED_URL, user, AUCTION_ID);
+
+		imageService.detachFromAuction(AUCTION_ID, List.of(UPLOADED_URL));
+
+		assertThat(image.isAttached()).isFalse();
+	}
+
+	@Test
+	void 다른_경매에_붙은_이미지는_떼지_않는다() {
+		UploadedImage image = givenUploaded(UPLOADED_URL, user, 999L);
+
+		imageService.detachFromAuction(AUCTION_ID, List.of(UPLOADED_URL));
+
+		assertThat(image.getAuctionId()).isEqualTo(999L);
+	}
+
+	private UploadedImage givenUploaded(String url, User uploader, Long auctionId) {
+		UploadedImage image = UploadedImage.create(uploader, "a.jpg", url);
+		ReflectionTestUtils.setField(image, "auctionId", auctionId);
+		given(imageStorage.isStoredUrl(url)).willReturn(true);
+		given(uploadedImageRepository.findByUrl(url)).willReturn(Optional.of(image));
+		return image;
+	}
+
 	private void givenActiveUser() {
 		given(userRepository.findById(USER_ID)).willReturn(Optional.of(user));
 	}
