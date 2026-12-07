@@ -5,7 +5,7 @@
 
 <p align="center"><img src="presentation/gif/02_실시간_입찰.gif" width="720" alt="실시간 입찰 시연"></p>
 
-📑 [발표자료 (PDF)](presentation/[발표자료]%2005팀_2차%20팀프로젝트.pdf) · [발표대본](presentation/발표대본.pdf) · [시연 GIF 전체](presentation/gif)
+📑 [발표자료 (PDF)](presentation/[발표자료]%2005팀_2차%20팀프로젝트.pdf) · [시연 GIF 전체](presentation/gif)
 
 ## 팀
 
